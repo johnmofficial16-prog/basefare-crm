@@ -43,6 +43,12 @@ class NotificationController
         } catch (\Throwable $e) {
             error_log('[NotificationController] call follow-up dispatch failed: ' . $e->getMessage());
         }
+        // Office Cab: remind the driver, tell admins about days that need them (at most every 5 minutes).
+        try {
+            (new \App\Services\CabService())->record()->tick();
+        } catch (\Throwable $e) {
+            error_log('[NotificationController] cab reminders failed: ' . $e->getMessage());
+        }
 
         $unread = Notification::forUser($userId)->unread()->count();
 

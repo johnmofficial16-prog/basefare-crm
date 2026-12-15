@@ -4,7 +4,7 @@
  * Loop variables start with $__t: this file shares its variables with the page that includes it.
  *
  * @var string      $title   page title
- * @var string      $tab     days | users | invoices
+ * @var string      $tab     days | cabs | users | invoices
  * @var string      $csrf
  * @var array|null  $flash   ['ok' => ?string, 'bad' => ?string]
  * @var string|null $sub     line under the title
@@ -12,7 +12,7 @@
  */
 $activePage = 'cabs';
 $h = fn($v): string => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
-$sub ??= 'Which days the cab came, who uses it, and the bills.';
+$sub ??= 'Which days the cab ran, who drives it, and the bills.';
 $action ??= '';
 $css ??= [];
 ?>
@@ -48,7 +48,7 @@ tailwind.config={darkMode:"class",theme:{extend:{colors:{primary:"#163274","prim
     <?= $action ?>
   </div>
   <nav class="cab-tabs" aria-label="Office Cab">
-    <?php foreach (['days' => ['/cabs', 'Cab record'], 'users' => ['/cabs/users', 'Cab users'], 'invoices' => ['/cabs/invoices', 'Invoices']] as $__tKey => [$__tHref, $__tLabel]): ?>
+    <?php foreach (['days' => ['/cabs', 'Cab record'], 'cabs' => ['/cabs/list', 'Cabs &amp; drivers'], 'users' => ['/cabs/users', 'Cab users'], 'invoices' => ['/cabs/invoices', 'Invoices']] as $__tKey => [$__tHref, $__tLabel]): ?>
     <a href="<?= $__tHref ?>"<?= $tab === $__tKey ? ' aria-current="page"' : '' ?>><?= $__tLabel ?></a>
     <?php endforeach; ?>
   </nav>

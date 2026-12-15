@@ -3,6 +3,8 @@
  * The cab bill itself: used for the live preview, the saved bill, printing and the PDF.
  * Everything comes from $d (kept with the bill), never from today's names or rates.
  *
+ * Bills from before 16 Dec 2026 (no "v" in $d) were per person, some of them for staff. They still print as they did.
+ *
  * @var array       $d       CabService::draft()
  * @var string|null $no      bill number, null while it isn't saved
  * @var string      $made    date on the bill
@@ -13,6 +15,7 @@ use App\Services\CabService;
 
 $e     = fn($v): string => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 $owner = $d['kind'] === 'owner';
+$perDay = ($d['v'] ?? 1) >= 2;   // one price a day for the whole cab
 $co    = $d['company'];
 $pt    = $d['party'];
 $logo  = '';
@@ -50,15 +53,15 @@ $to   = $owner
 
   <div class="meta">
     <div><p class="lab">Billed to</p><b><?= $e($owner ? $co['name'] : $pt['name']) ?></b><?php foreach (array_filter($to) as $line): ?><small><?= $e($line) ?></small><?php endforeach; ?></div>
-    <div><p class="lab">For</p><b><?= $e(CabService::periodLabel($d['start'], $d['end'])) ?></b><small><?= $owner ? count($d['grid']) . (count($d['grid']) === 1 ? ' person' : ' people') : CabService::dayCount($d['days']) . ($d['days'] == 1 ? ' day' : ' days') ?></small></div>
+    <div><p class="lab">For</p><b><?= $e(CabService::periodLabel($d['start'], $d['end'])) ?></b><small><?= $perDay ? CabService::dayCount($d['days']) . ($d['days'] == 1 ? ' day' : ' days') : ($owner ? count($d['grid']) . (count($d['grid']) === 1 ? ' person' : ' people') : CabService::dayCount($d['days']) . ($d['days'] == 1 ? ' day' : ' days')) ?></small></div>
     <div><p class="lab"><?= $status === 'paid' ? 'Paid' : 'To pay' ?></p><b class="big serif"><?= CabService::inr($d['total']) ?></b></div>
   </div>
 
   <table class="lines">
-    <thead><tr><th><?= $owner ? 'Person' : 'Details' ?></th><th class="r">Full days</th><?php if ($half): ?><th class="r">Half days</th><?php endif; ?><th class="r">Total days</th><th class="r">Rate a day</th><th class="r">Amount</th></tr></thead>
+    <thead><tr><th><?= $owner && !$perDay ? 'Person' : 'Details' ?></th><th class="r">Full days</th><?php if ($half): ?><th class="r">Half days</th><?php endif; ?><th class="r">Total days</th><th class="r">Rate a day</th><th class="r">Amount</th></tr></thead>
     <tbody>
     <?php foreach ($d['lines'] as $l): ?>
-      <tr><td><?= $owner ? $e($l['name']) : 'Office cab' ?><?php if ($owner && $l['area'] !== ''): ?><small><?= $e($l['area']) ?></small><?php endif; ?></td><td class="r"><?= (int) $l['full'] ?></td><?php if ($half): ?><td class="r"><?= (int) $l['half'] ?></td><?php endif; ?><td class="r"><?= CabService::dayCount($l['days']) ?></td><td class="r"><?= CabService::inr($l['rate']) ?></td><td class="r"><?= CabService::inr($l['amount']) ?></td></tr>
+      <tr><td><?= $owner && !$perDay ? $e($l['name']) : 'Office cab' ?><?php if ($owner && !$perDay && $l['area'] !== ''): ?><small><?= $e($l['area']) ?></small><?php endif; ?></td><td class="r"><?= (int) $l['full'] ?></td><?php if ($half): ?><td class="r"><?= (int) $l['half'] ?></td><?php endif; ?><td class="r"><?= CabService::dayCount($l['days']) ?></td><td class="r"><?= CabService::inr($l['rate']) ?></td><td class="r"><?= CabService::inr($l['amount']) ?></td></tr>
     <?php endforeach; ?>
     <?php if (!$d['lines']): ?>
       <tr><td colspan="<?= $half ? 6 : 5 ?>" style="color:#6b7280">No cab days marked for these dates.</td></tr>
@@ -77,7 +80,16 @@ $to   = $owner
     </div>
   </div>
 
-  <?php if ($d['grid']): ?>
+  <?php if ($perDay): $lead = (int) CabService::nice($d['start'], 'w'); ?>
+  <div class="came">
+  <h3>Day by day</h3>
+  <div class="month">
+    <?php foreach (['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as $w): ?><span><?= $w ?></span><?php endforeach; ?>
+    <?php for ($i = 0; $i < $lead; $i++): ?><i></i><?php endfor; ?>
+    <?php foreach ($days as $x): $m = $d['grid'][$x] ?? ''; ?><div class="<?= $e($m) ?>"><b><?= CabService::nice($x, 'j') ?></b><?= ['full' => 'Full day', 'half' => 'Half day', 'none' => 'No cab', 'off' => 'Day off', 'holiday' => 'Holiday'][$m] ?? '' ?></div><?php endforeach; ?>
+  </div>
+  </div>
+  <?php elseif ($d['grid']): ?>
   <div class="came">
   <h3>Days the cab came</h3>
   <table class="grid">

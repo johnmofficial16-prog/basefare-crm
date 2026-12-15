@@ -2,8 +2,6 @@
 (function () {
   'use strict';
   var csrf = document.body.getAttribute('data-csrf') || '';
-  var ICON = { both: '✓', pickup: '↑', drop: '↓', none: '–' };
-  var LABEL = { both: 'Both ways', pickup: 'Pick-up only', drop: 'Drop only', none: "Didn't come" };
   var $ = function (s, el) { return (el || document).querySelector(s); };
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
 
@@ -70,188 +68,87 @@
     if (row && !e.target.closest('a, button') && !String(window.getSelection())) location.href = row.getAttribute('data-href');
   });
   $$('form[data-auto]').forEach(function (f) { f.addEventListener('change', function () { f.submit(); }); });
-  var go = $('[data-go-day]');
-  if (go) go.addEventListener('change', function () { if (/^20\d\d-\d\d-\d\d$/.test(go.value) && go.value <= go.max) location.href = '/cabs/day/' + go.value; });
 
-  // ── Month register ─────────────────────────────────────────────────────
-  var reg = $('#cab-register');
-  if (reg) {
-    var menu = null, from = null;
-    var close = function (focus) {
-      if (!menu) return;
-      menu.remove(); menu = null;
-      from.setAttribute('aria-expanded', 'false');
-      if (focus) from.focus();
-      from = null;
-    };
-    var nice = function (d) { return new Date(d + 'T12:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'long' }); };
-    var name = function (cell) { return $('.who a', cell.closest('tr')).textContent; };
-    var paint = function (cell, s) {
-      cell.dataset.s = s;
-      cell.textContent = ICON[s] || '';
-      if (!s) { cell.classList.remove('noted'); delete cell.dataset.note; }
-      cell.setAttribute('aria-label', name(cell) + ', ' + nice(cell.dataset.d) + ': ' + (LABEL[s] || 'not marked'));
-    };
-    var totals = function (j) {
-      Object.keys(j.rows).forEach(function (id) {
-        var tr = $('tr[data-user="' + id + '"]', reg);
-        if (tr) $$('[data-t]', tr).forEach(function (td) { td.textContent = j.rows[id][td.dataset.t]; });
-      });
-      $$('[data-came]', reg).forEach(function (td) { td.textContent = j.came[td.dataset.came] || ''; });
-      $$('[data-sum]', reg).forEach(function (td) { td.textContent = j.sum[td.dataset.sum]; });
-    };
-    // One save at a time, in the order they were clicked, so the totals always settle on the last one
-    var queue = Promise.resolve();
-    var save = function (cell, s) {
-      var was = cell.dataset.s, note = cell.dataset.note;
-      if (s === was) return;
-      paint(cell, s);
-      cell.classList.add('busy');
-      queue = queue.then(function () {
-        return post('/cabs/mark', { user_id: cell.closest('tr').dataset.user, day: cell.dataset.d, status: s }).then(totals).catch(function (err) {
-          paint(cell, was);
-          if (note) { cell.dataset.note = note; cell.classList.add('noted'); }
-          toast(err.message);
-        }).then(function () { cell.classList.remove('busy'); });
-      });
-    };
-    var open = function (cell) {
-      close();
-      from = cell;
-      cell.setAttribute('aria-expanded', 'true');
-      menu = document.createElement('div');
-      menu.className = 'cab-menu';
-      menu.setAttribute('role', 'dialog');
-      menu.setAttribute('aria-label', name(cell) + ', ' + nice(cell.dataset.d));
-      var p = document.createElement('p');
-      p.innerHTML = '<b></b><span class="cab-muted"></span>';
-      $('b', p).textContent = name(cell);
-      $('span', p).textContent = nice(cell.dataset.d) + (cell.dataset.note ? '. ' + cell.dataset.note : '');
-      menu.appendChild(p);
-      if (cell.dataset.lock) {
-        var a = document.createElement('a');
-        a.className = 'cab-link'; a.style.cssText = 'display:block;padding:4px 10px 10px';
-        a.href = '/cabs/invoices/' + cell.dataset.lockId;
-        a.textContent = 'Already billed on ' + cell.dataset.lock + '. Open the bill';
-        menu.appendChild(a);
-      } else {
-        Object.keys(LABEL).forEach(function (s) {
-          var b = document.createElement('button');
-          b.type = 'button'; b.setAttribute('aria-pressed', String(cell.dataset.s === s));
-          b.innerHTML = '<span class="cab-cell" data-s="' + s + '" aria-hidden="true">' + ICON[s] + '</span><span></span>';
-          b.lastChild.textContent = LABEL[s];
-          b.addEventListener('click', function () { var c = from; close(true); save(c, s); });
-          menu.appendChild(b);
-        });
-        if (cell.dataset.s) {
-          var sep = document.createElement('div'); sep.className = 'sep'; menu.appendChild(sep);
-          var x = document.createElement('button');
-          x.type = 'button'; x.textContent = 'Clear this day';
-          x.addEventListener('click', function () { var c = from; close(true); save(c, ''); });
-          menu.appendChild(x);
-        }
-      }
-      document.body.appendChild(menu);
-      var r = cell.getBoundingClientRect(), w = menu.offsetWidth, h = menu.offsetHeight;
-      menu.style.left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8)) + 'px';
-      menu.style.top = (r.bottom + 8 + h <= innerHeight ? r.bottom + 8 : Math.max(8, r.top - h - 8)) + 'px';
-      var first = $('button[aria-pressed="true"]', menu) || $('button, a', menu);
-      if (first) first.focus({ preventScroll: true });
-    };
-    reg.addEventListener('click', function (e) {
-      var cell = e.target.closest('tbody .cab-cell');
-      if (!cell || cell.disabled || cell.classList.contains('busy')) return;
-      if (cell === from) close(); else open(cell);
+  // ── Copy the driver's link ─────────────────────────────────────────────
+  $$('[data-copy]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var text = b.getAttribute('data-copy'), label = b.lastElementChild, was = label.textContent;
+      var done = function () { label.textContent = 'Copied'; setTimeout(function () { label.textContent = was; }, 2000); };
+      var old = function () {
+        var t = document.createElement('textarea'); t.value = text; t.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(t); t.select();
+        var ok = false; try { ok = document.execCommand('copy'); } catch (e) { /* shown below */ } t.remove();
+        if (ok) done(); else toast('Could not copy. Use "Send on WhatsApp" instead.');
+      };
+      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, old); else old();
     });
-    document.addEventListener('mousedown', function (e) { if (menu && !menu.contains(e.target) && !e.target.closest('#cab-register .cab-cell')) close(); });
-    document.addEventListener('keydown', function (e) {
-      if (menu && e.key === 'Escape') { e.preventDefault(); close(true); return; }
-      if (menu && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-        var items = $$('button, a', menu), i = items.indexOf(document.activeElement);
-        e.preventDefault();
-        items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
-      }
-    });
-    window.addEventListener('scroll', function () { close(); }, { passive: true });
-    window.addEventListener('resize', function () { close(); });
-    reg.addEventListener('scroll', function () { close(); }, { passive: true });
-    // On a narrow screen, start with today in view
-    var now = $('thead .now', reg);
-    if (now && reg.scrollWidth > reg.clientWidth) reg.scrollLeft = now.offsetLeft - reg.clientWidth / 2;
-  }
+  });
 
-  // ── One day ────────────────────────────────────────────────────────────
-  var day = $('#cab-day');
-  if (day) {
-    var strip = $('.cab-strip a[aria-current]');
-    if (strip) strip.parentNode.scrollLeft = strip.offsetLeft - strip.parentNode.clientWidth / 2 + strip.offsetWidth / 2;
-    var recount = function () {
-      var rows = $$('.cab-row', day), on = rows.map(function (r) { var b = $('[aria-pressed="true"]', r); return b ? b.dataset.v : ''; });
-      var rode = on.filter(function (v) { return v && v !== 'none'; }).length;
-      if (strip) strip.lastElementChild.textContent = rode ? rode + ' rode' : (on.some(Boolean) ? 'No cab' : 'Not marked');
-    };
-    $$('.cab-row', day).forEach(function (row) {
-      var seg = $('.cab-seg', row), note = $('.note input', row);
-      var send = function (status, withNote) {
-        var d = { user_id: row.dataset.user, day: day.dataset.day, status: status };
-        if (withNote) d.note = note.value;
-        seg.setAttribute('aria-busy', 'true');
-        return post('/cabs/mark', d).then(function () { seg.removeAttribute('aria-busy'); }, function (e) { seg.removeAttribute('aria-busy'); throw e; });
-      };
-      var show = function (v) {
-        $$('button', seg).forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.v === v)); });
-        if (note) { note.disabled = !v; if (!v) { note.value = ''; note.dataset.was = ''; } }
-        recount();
-      };
-      var current = function () { var b = $('[aria-pressed="true"]', seg); return b ? b.dataset.v : ''; };
-      seg.addEventListener('click', function (e) {
-        var b = e.target.closest('button');
-        if (!b || b.disabled || seg.hasAttribute('aria-busy')) return;
-        var was = current(), text = note ? note.value : '', next = was === b.dataset.v ? '' : b.dataset.v;
-        show(next);
-        send(next).catch(function (err) { show(was); if (note) { note.value = text; note.dataset.was = text; } toast(err.message); });
+  // ── Month calendar: one window for any day ─────────────────────────────
+  var box = $('#cab-day'), cardsEl = $('#cab-cards');
+  if (box && cardsEl) {
+    var cards = JSON.parse(cardsEl.textContent), form = $('form', box);
+    var x = function (k) { return $('[data-x="' + k + '"]', box); };
+    var more = function (name) { $$('[data-more]', box).forEach(function (m) { m.hidden = m.getAttribute('data-more') !== name; }); };
+    document.addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-day]'), c = b && cards[b.getAttribute('data-day')];
+      if (!c) return;
+      form.reset();
+      form.elements.day.value = b.getAttribute('data-day');
+      x('title').textContent = c.title;
+      x('due').textContent = c.state === 'off' ? 'Day off' : c.state === 'holiday' ? (c.name || 'Holiday') : c.due;
+      x('facts').hidden = !(c.settle || c.answered || c.pay);
+      x('pick').textContent = c.pick; x('drop').textContent = c.drop;
+      x('why').hidden = !c.why.length && !c.oneway; x('why').textContent = (c.oneway ? ['Only one way was done. Choose half or full.'] : []).concat(c.why).join(' ');
+      x('by').hidden = !c.by; x('by').textContent = c.by + (c.note ? '. ' + c.note : '');
+      x('lock').hidden = !c.lock; if (c.lock) { var a = $('a', x('lock')); a.href = '/cabs/invoices/' + c.lockId; a.textContent = 'Billed on ' + c.lock + '. Open the bill'; }
+      x('settle').hidden = !c.settle; x('plan').hidden = !c.plan;
+      form.elements.note.value = c.note;
+      x('undo').hidden = !c.pay; x('undo').textContent = c.answered ? "Go back to the driver's answers" : 'Clear this';
+      $$('.cab-seg3 button', box).forEach(function (k) {
+        var v = k.value || k.getAttribute('data-show');
+        k.setAttribute('aria-pressed', String(v === c.status && !!c.settle && k.closest('[data-x="settle"]') !== null || (k.closest('[data-x="plan"]') !== null && v === ({ run: 'normal', off: 'off', holiday: 'holiday' })[c.state])));
       });
-      if (note) {
-        note.addEventListener('change', function () {
-          if (note.value === note.dataset.was || !current()) return;
-          var was = note.dataset.was;
-          send(current(), true).then(function () { note.dataset.was = note.value; }, function (err) { note.value = was; toast(err.message); });
-        });
-        note.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); note.blur(); } });
-      }
+      form.elements.name.value = c.state === 'holiday' ? c.name : '';
+      if (c.times) { form.elements.pick_time.value = c.times[0]; form.elements.drop_time.value = c.times[1]; form.elements.drop_next_day.value = String(c.times[2]); }
+      more('');
+      box.showModal();
     });
+    box.addEventListener('click', function (e) {
+      var s = e.target.closest('[data-show]');
+      if (s) { more(s.getAttribute('data-show')); var i = $('[data-more="' + s.getAttribute('data-show') + '"] input', box); if (i) i.focus(); }
+    });
+    // Enter in a text box must not press whichever button happens to come first
+    form.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return;
+      e.preventDefault();
+      var m = e.target.closest('[data-more]'), b = m && $('button[name="do"]', m);
+      if (b) b.click();
+    });
+    var many = $('#s-do');
+    var when = function () { $$('[data-when]').forEach(function (w) { w.hidden = w.getAttribute('data-when') !== many.value; }); };
+    many.addEventListener('change', when); when();
+    $$('[data-set]').forEach(function (b) { b.addEventListener('click', function () { var v = b.getAttribute('data-set').split('|'); $('#s-from').value = v[0]; $('#s-to').value = v[1]; many.value = v[2]; when(); }); });
+    $('#s-from').addEventListener('change', function () { var t = $('#s-to'); if (t.value < this.value) t.value = this.value; });
   }
 
   // ── Add / change a person ──────────────────────────────────────────────
   var uf = $('#cab-user-form');
   if (uf) {
-    var pick = $('#f-staff'), nm = $('#f-name'), typed = nm.value !== '' && !pick.value, differs = $('#f-differs'), wrap = $('#f-staff-rate-wrap'), sr = $('#f-staff-rate'), fromWrap = $('#f-from-wrap');
+    var pick = $('#f-staff'), nm = $('#f-name'), typed = nm.value !== '' && !pick.value;
     nm.addEventListener('input', function () { typed = nm.value !== ''; });
     pick.addEventListener('change', function () {
       var o = pick.options[pick.selectedIndex];
       if (o.dataset.name) { nm.value = o.dataset.name; typed = false; } else if (!typed) { nm.value = ''; nm.focus(); }
     });
-    var check = function () {
-      if (!fromWrap) return;
-      var rate = parseFloat($('#f-rate').value.replace(/[,₹\s]/g, '')), staff = differs.checked && sr.value.trim() !== '' ? parseFloat(sr.value.replace(/[,₹\s]/g, '')) : rate;
-      var changed = rate !== parseFloat(uf.dataset.rate) || staff !== parseFloat(uf.dataset.staff) || $('#f-cab').value !== uf.dataset.cab;
-      fromWrap.hidden = !changed;
-    };
-    differs.addEventListener('change', function () { wrap.hidden = !differs.checked; if (!differs.checked) sr.value = ''; else sr.focus(); check(); });
-    uf.addEventListener('input', check);
-    uf.addEventListener('change', check);
-    check();
   }
 
   // ── Make a bill ────────────────────────────────────────────────────────
   var mk = $('#cab-make');
   if (mk) {
-    var paper = $('#m-paper'), err = $('#m-error'), gaps = $('#m-gaps'), saveBtn = $('#m-save'), extras = $('#m-extras'), seq = 0, timer, saving = false;
-    var kind = function () { return $('input[name="kind"]:checked', mk).value; };
-    var everyone = function () { return kind() === 'staff' && $('#m-user').value === 'all'; };
+    var paper = $('#m-paper'), err = $('#m-error'), saveBtn = $('#m-save'), extras = $('#m-extras'), seq = 0, timer, saving = false;
     var data = function () {
-      return { kind: kind(), 'for': kind() === 'owner' ? $('#m-cab').value : $('#m-user').value, start: $('#m-start').value, end: $('#m-end').value, notes: $('#m-notes').value,
-        extras: everyone() ? [] : $$('.cab-extra', extras).map(function (x) { return { label: $('[data-x="label"]', x).value, amount: $('[data-x="amount"]', x).value }; }) };
+      return { cab: $('#m-cab').value, start: $('#m-start').value, end: $('#m-end').value, notes: $('#m-notes').value,
+        extras: $$('.cab-extra', extras).map(function (x) { return { label: $('[data-x="label"]', x).value, amount: $('[data-x="amount"]', x).value }; }) };
     };
     var say = function (box, text) { box.hidden = !text; box.lastElementChild.textContent = text || ''; };
     var refresh = function () {
@@ -262,22 +159,16 @@
         if (mine !== seq) return;
         say(err, '');
         paper.innerHTML = j.html;
-        say(gaps, !j.all && j.gaps.length ? 'Not marked, so counted as no cab. ' + j.gaps.join('. ') + '.' : '');
-        saveBtn.disabled = saving || (j.all ? j.count === 0 : !(j.total > 0));
-        saveBtn.textContent = j.all ? (j.count === 1 ? 'Save 1 invoice' : 'Save ' + j.count + ' invoices') : (kind() === 'owner' ? 'Save the bill' : 'Save the invoice');
+        saveBtn.disabled = saving || !(j.total > 0);
         paper.classList.remove('busy');
       }).catch(function (e) {
         if (mine !== seq) return;
-        say(err, e.message); say(gaps, '');
+        say(err, e.message);
         paper.classList.remove('busy');
         paper.innerHTML = '<p class="cab-muted" style="padding:60px 0;text-align:center">The bill will show here once that is fixed.</p>';
       });
     };
     var soon = function () { saveBtn.disabled = true; clearTimeout(timer); timer = setTimeout(refresh, 350); };
-    var sides = function () {
-      $$('[data-for]', mk).forEach(function (x) { x.hidden = x.getAttribute('data-for') !== kind(); });
-      $('[data-single]', mk).hidden = everyone();
-    };
     $('#m-add').addEventListener('click', function () {
       var x = document.createElement('div');
       x.className = 'cab-extra';
@@ -294,8 +185,7 @@
       $('#m-end').value = end > max ? max : end;
       soon();
     });
-    mk.addEventListener('input', function (e) { if (e.target.id !== 'm-month' && e.target.name !== 'kind') soon(); });
-    mk.addEventListener('change', function (e) { if (e.target.name === 'kind' || e.target.id === 'm-user') { sides(); soon(); } });
+    mk.addEventListener('input', function (e) { if (e.target.id !== 'm-month') soon(); });
     mk.addEventListener('submit', function (e) {
       e.preventDefault();
       if (saving || saveBtn.disabled) return;
@@ -307,7 +197,6 @@
       });
     });
     window.addEventListener('pageshow', function (e) { if (e.persisted) { saving = false; refresh(); } });
-    sides();
     refresh();
   }
 

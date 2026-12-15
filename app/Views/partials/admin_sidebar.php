@@ -19,7 +19,7 @@ $navItems = [
     ['href' => '/analytics',               'icon' => 'insights',       'label' => 'Centre Analytics', 'key' => 'analytics',     'roles' => ['admin']],
     ['href' => '/chargebacks',             'icon' => 'credit_card_off','label' => 'Chargebacks & Refunds', 'key' => 'chargebacks', 'roles' => ['admin']],
     ['href' => '/shifts/week',             'icon' => 'calendar_month', 'label' => 'Shift Schedule',   'key' => 'shifts',        'roles' => ['admin', 'manager', 'supervisor']],
-    ['href' => '/cabs',                    'icon' => 'airport_shuttle','label' => 'Office Cab',       'key' => 'cabs',          'roles' => ['admin']],
+    ['href' => '/cabs',                    'icon' => 'airport_shuttle','label' => 'Office Cab',       'key' => 'cabs',          'roles' => ['admin'], 'badge' => $actorRole === 'admin' ? \App\Services\CabRecord::badge() : 0, 'badge_label' => 'cab days need you'],
     ['href' => '/acceptance',              'icon' => 'verified',       'label' => 'Acceptance',       'key' => 'acceptance',    'roles' => ['admin', 'manager', 'supervisor']],
     ['href' => '/transactions',             'icon' => 'payments',       'label' => 'Transactions',     'key' => 'transactions',  'roles' => ['admin', 'manager', 'supervisor']],
     ['href' => '/reminders',               'icon' => 'notifications_active', 'label' => 'Reminders',  'key' => 'reminders',     'roles' => ['admin', 'manager']],
@@ -68,7 +68,7 @@ array_splice($navItems, 2, 0, [['href' => '#notepad', 'icon' => 'edit_note', 'la
        <?= $isDisabled ? 'onclick="return false;"' : '' ?>>
       <span class="material-symbols-outlined text-[20px]<?= $activePage === $item['key'] ? ' text-primary' : '' ?>"><?= $item['icon'] ?></span>
       <?= $item['label'] ?>
-      <?php if (!empty($item['badge'])): ?><span class="ml-auto min-w-[22px] h-[22px] px-1.5 rounded-full bg-rose-600 text-white text-[12px] font-bold flex items-center justify-center" aria-label="<?= (int) $item['badge'] ?> unread"><?= (int) $item['badge'] ?></span><?php endif; ?>
+      <?php if (!empty($item['badge'])): ?><span class="ml-auto min-w-[22px] h-[22px] px-1.5 rounded-full bg-rose-600 text-white text-[12px] font-bold flex items-center justify-center" aria-label="<?= (int) $item['badge'] ?> <?= $item['badge_label'] ?? 'unread' ?>"><?= (int) $item['badge'] ?></span><?php endif; ?>
       <?php if ($isDisabled): ?>
       <span class="text-[12px] text-slate-400 ml-auto">Soon</span>
       <?php endif; ?>

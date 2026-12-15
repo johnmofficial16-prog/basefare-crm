@@ -3,7 +3,8 @@
  * All cab bills.
  *
  * @var array $list
- * @var array $f        kind, status, month
+ * @var array $f        cab, status, month
+ * @var array $cabs
  * @var array $unpaid   CabService::unpaid()
  * @var array $company
  */
@@ -12,20 +13,15 @@ use App\Services\CabService;
 $title  = 'Office Cab';
 $action = '<a href="/cabs/invoices/new" class="cab-btn go"><span class="material-symbols-outlined">receipt_long</span> Make invoice</a>';
 require __DIR__ . '/_top.php';
-$any = $f['kind'] !== '' || $f['status'] !== '' || $f['month'] !== '';
-$box = function (string $label, array $u, string $one, string $many): void { ?>
-    <div class="cab-card p-5"><p class="cab-muted"><?= $label ?></p><p class="text-3xl font-bold mt-1"><?= CabService::inr($u['total']) ?></p><p class="cab-muted mt-1" style="font-size:14px"><?= $u['n'] ? $u['n'] . ' unpaid ' . ($u['n'] === 1 ? $one : $many) : 'Nothing unpaid' ?></p></div>
-<?php }; ?>
-  <div class="cab-two mb-6" style="max-width:820px">
-    <?php $box('To pay cab owners', $unpaid['owner'], 'bill', 'bills'); $box('To collect from staff', $unpaid['staff'], 'invoice', 'invoices'); ?>
-  </div>
+$any = $f['cab'] || $f['status'] !== '' || $f['month'] !== '';
+?>
+  <div class="cab-stats" style="grid-template-columns:minmax(0,320px)"><div class="cab-card"><b><?= CabService::inr($unpaid['total']) ?></b><?= $unpaid['n'] ? 'To pay, ' . $unpaid['n'] . ($unpaid['n'] === 1 ? ' unpaid bill' : ' unpaid bills') : 'Nothing unpaid' ?></div></div>
 
   <form method="get" action="/cabs/invoices" class="flex gap-3 flex-wrap items-center mb-4" data-auto>
-    <select name="kind" class="cab-in" style="width:auto" aria-label="Type">
-      <option value="">All types</option>
-      <option value="owner"<?= $f['kind'] === 'owner' ? ' selected' : '' ?>>Cab owner bills</option>
-      <option value="staff"<?= $f['kind'] === 'staff' ? ' selected' : '' ?>>Staff invoices</option>
-    </select>
+    <?php if (count($cabs) > 1): ?><select name="cab" class="cab-in" style="width:auto" aria-label="Cab">
+      <option value="">All cabs</option>
+      <?php foreach ($cabs as $c): ?><option value="<?= (int) $c->id ?>"<?= $f['cab'] === (int) $c->id ? ' selected' : '' ?>><?= $h(CabService::cabLabel($c)) ?></option><?php endforeach; ?>
+    </select><?php endif; ?>
     <select name="status" class="cab-in" style="width:auto" aria-label="Status">
       <option value="">Any status</option>
       <?php foreach (['unpaid' => 'Unpaid', 'paid' => 'Paid', 'cancelled' => 'Cancelled'] as $k => $t): ?><option value="<?= $k ?>"<?= $f['status'] === $k ? ' selected' : '' ?>><?= $t ?></option><?php endforeach; ?>
@@ -36,7 +32,7 @@ $box = function (string $label, array $u, string $one, string $many): void { ?>
   </form>
 
   <?php if (!$list): ?>
-  <div class="cab-card cab-empty"><span class="material-symbols-outlined">receipt_long</span><h2><?= $any ? 'No bills match' : 'No bills yet' ?></h2><p><?= $any ? 'Try another month or status.' : 'Mark the days the cab came, then make a bill for the cab owner or an invoice for each staff member.' ?></p></div>
+  <div class="cab-card cab-empty"><span class="material-symbols-outlined">receipt_long</span><h2><?= $any ? 'No bills match' : 'No bills yet' ?></h2><p><?= $any ? 'Try another month or status.' : 'When the month is filled in and checked, make the cab bill here.' ?></p></div>
   <?php else: ?>
   <div class="cab-card cab-scroll">
     <table class="cab-table">
@@ -45,7 +41,7 @@ $box = function (string $label, array $u, string $one, string $many): void { ?>
       <?php foreach ($list as $i): ?>
         <tr class="link<?= $i->status === 'cancelled' ? ' void' : '' ?>" data-href="/cabs/invoices/<?= (int) $i->id ?>">
           <td style="white-space:nowrap"><a class="main" href="/cabs/invoices/<?= (int) $i->id ?>"><?= $h($i->invoice_no) ?></a></td>
-          <td><?= $h($i->party_name) ?><div class="cab-muted" style="font-size:14px"><?= $i->kind === 'owner' ? 'Cab owner' : 'Staff' ?></div></td>
+          <td><?= $h($i->party_name) ?><?php if ($i->kind === 'staff'): ?><div class="cab-muted" style="font-size:14px">Staff invoice (old)</div><?php endif; ?></td>
           <td style="white-space:nowrap"><?= $h(CabService::periodLabel($i->period_start, $i->period_end)) ?></td>
           <td class="r"><?= CabService::dayCount($i->days) ?></td>
           <td class="r" style="font-weight:600"><?= CabService::inr($i->total) ?></td>

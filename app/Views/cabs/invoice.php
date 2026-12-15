@@ -8,7 +8,7 @@ use App\Services\CabService;
 
 $css    = ['assets/css/cab-doc.css'];
 $title  = $inv->invoice_no;
-$sub    = ($inv->kind === 'owner' ? "Cab owner's bill for " : 'Staff invoice for ') . $inv->party_name . ', ' . CabService::periodLabel($inv->period_start, $inv->period_end);
+$sub    = ($inv->kind === 'owner' ? 'Cab bill for ' : 'Staff invoice for ') . $inv->party_name . ', ' . CabService::periodLabel($inv->period_start, $inv->period_end);
 $file   = $inv->invoice_no . ' ' . trim((string) preg_replace('/[^\p{L}\p{N} ]+/u', '', $inv->party_name));
 $action = '<div class="flex gap-2 flex-wrap"><button type="button" class="cab-btn" id="cab-pdf" data-name="' . htmlspecialchars($file, ENT_QUOTES, 'UTF-8') . '"><span class="material-symbols-outlined">download</span> Download PDF</button>'
         . '<button type="button" class="cab-btn go" id="cab-print-btn"><span class="material-symbols-outlined">print</span> Print</button></div>';
@@ -54,7 +54,7 @@ $how  = $inv->paid_how === 'UPI' ? 'UPI' : mb_strtolower($inv->paid_how);
   <dialog class="cab-dialog" id="cab-void"><form method="post" action="/cabs/invoices/<?= (int) $inv->id ?>/cancel" class="cab-form">
     <div><h2>Cancel this bill</h2><p class="cab-muted">The bill stays on record as cancelled. Its days can then be changed and billed again.</p></div>
     <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>">
-    <div class="cab-f"><label for="v-why">Why?</label><input id="v-why" name="reason" class="cab-in" maxlength="255" required placeholder="Wrong rate for one person"></div>
+    <div class="cab-f"><label for="v-why">Why?</label><input id="v-why" name="reason" class="cab-in" maxlength="255" required placeholder="Wrong rate"></div>
     <div class="act" style="margin-top:4px"><button type="button" class="cab-btn" data-close>Keep the bill</button><button class="cab-btn bad">Cancel the bill</button></div>
   </form></dialog>
   <?php endif; ?>

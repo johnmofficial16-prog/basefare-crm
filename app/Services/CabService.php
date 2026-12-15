@@ -5,48 +5,46 @@ namespace App\Services;
 use Illuminate\Database\Capsule\Manager as DB;
 
 /**
- * Office Cab: who uses the office cab, which days it came, and the bills.
+ * Office Cab: the cabs, the people who use them, and the bills.
+ * The days themselves (plan, driver's answers, what counts) are in CabRecord.
  *
- * How the money works (John, 15 Dec 2026):
- *  - A daily rate per person. Pick-up only or drop only counts as half a day.
- *  - Two kinds of bill from the same record of days:
- *      owner  what the office pays the cab owner: every person in that cab
- *      staff  what one person owes for their own days
- *  - Each person has two daily rates (cab owner / staff). They start out equal and
- *    only differ when the office covers part of the cost.
- *  - Rates and the cab apply FROM a date (cab_user_terms), so a new rate never
- *    changes days before it.
- *  - A day covered by a bill is locked until that bill is cancelled, and the same
- *    day can never be billed twice.
+ * How the money works (John, 15 Dec 2026, second brief):
+ *  - The cab is paid PER DAY for the whole cab, not per person.
+ *  - Pick-up and drop both done = a full day. Only one of them = an admin decides, half or full.
+ *  - Staff are not charged.
+ *  - The rate applies FROM a date (cab_plans), so a new rate never changes days before it.
+ *  - A day covered by a bill is locked until that bill is cancelled, and no day is billed twice.
+ *
+ * Bills made under the first version (per person, and staff invoices) can still be opened,
+ * paid and cancelled; everything printed on them was saved with the bill.
  *
  * Anything the person at the screen can fix is thrown as \DomainException with a
  * message that is safe to show them.
  */
 class CabService
 {
-    /** status => [label, share of a day] */
-    public const STATUSES = [
-        'both'   => ['Both ways', 1.0],
-        'pickup' => ['Pick-up only', 0.5],
-        'drop'   => ['Drop only', 0.5],
-        'none'   => ["Didn't come", 0.0],
-    ];
-
-    public const PAID_HOW = ['Cash', 'UPI', 'Bank transfer', 'Salary deduction', 'Cheque'];
+    public const PAID_HOW = ['Cash', 'UPI', 'Bank transfer', 'Cheque'];
 
     private const MAX_RATE   = 100000;
     private const MAX_EXTRAS = 10;
+
+    private ?CabRecord $record = null;
+
+    public function record(): CabRecord
+    {
+        return $this->record ??= new CabRecord($this);
+    }
 
     // =========================================================================
     // Small helpers
     // =========================================================================
 
-    /** False until the migration has run, so the page can say so instead of failing. */
+    /** False until the migrations have run, so the page can say so instead of failing. */
     public static function ready(): bool
     {
         static $ready = null;
         try {
-            return $ready ??= DB::schema()->hasTable('cab_invoices');
+            return $ready ??= DB::schema()->hasTable('cab_invoices') && DB::schema()->hasTable('cab_alerts') && DB::schema()->hasColumn('cab_users', 'cab_id');
         } catch (\Throwable $e) {
             return false;
         }
@@ -60,11 +58,12 @@ class CabService
         return $d && $d->format('Y-m-d') === $value ? $value : null;
     }
 
-    /** [first day, last day] of a Y-m month. Anything unusable, or later than this month, becomes this month. */
-    public static function month(mixed $value): array
+    /** [first day, last day] of a Y-m month. Anything unusable becomes this month. */
+    public static function month(mixed $value, ?string $latest = null): array
     {
+        $latest ??= date('Y-m');
         $value = is_string($value) && preg_match('/^20\d\d-(0[1-9]|1[0-2])$/', $value) ? $value : date('Y-m');
-        $first = new \DateTimeImmutable(min($value, date('Y-m')) . '-01');
+        $first = new \DateTimeImmutable(min($value, $latest) . '-01');
         return [$first->format('Y-m-d'), $first->format('Y-m-t')];
     }
 
@@ -76,6 +75,11 @@ class CabService
             $out[] = $d->format('Y-m-d');
         }
         return $out;
+    }
+
+    public static function addDays(string $day, int $n): string
+    {
+        return (new \DateTimeImmutable($day))->modify(($n >= 0 ? '+' : '') . $n . ' days')->format('Y-m-d');
     }
 
     /** Rupees the Indian way: 1,25,000 or 1,25,000.50 */
@@ -142,18 +146,26 @@ class CabService
         return $start === $end ? $s->format('j F Y') : $s->format('j') . ' to ' . $e->format('j F Y');
     }
 
-    private static function text(mixed $value, int $max): string
+    /** "Mon 14, Tue 15 and 3 more" */
+    public static function dayList(array $days, int $max = 5): string
+    {
+        $names = array_map(fn($d) => self::nice($d, 'D j'), array_slice($days, 0, $max));
+        $more  = count($days) - count($names);
+        return implode(', ', $names) . ($more > 0 ? " and {$more} more" : '');
+    }
+
+    public static function text(mixed $value, int $max): string
     {
         $value = is_string($value) || is_numeric($value) ? (string) $value : '';
         $value = preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $value) ?? '';
         return mb_substr(trim((string) preg_replace('/\s+/u', ' ', $value)), 0, $max);
     }
 
-    private static function money(mixed $value, string $what): float
+    public static function money(mixed $value, string $what): float
     {
         $value = is_string($value) || is_numeric($value) ? str_replace([',', '₹', ' '], '', (string) $value) : '';
         if (!preg_match('/^\d{1,7}(\.\d{1,2})?$/', $value) || (float) $value > self::MAX_RATE) {
-            throw new \DomainException("Enter {$what} as an amount in rupees, for example 450.");
+            throw new \DomainException("Enter {$what} as an amount in rupees, for example 1500.");
         }
         return round((float) $value, 2);
     }
@@ -163,7 +175,7 @@ class CabService
      * Keeps a day from being changed while the bill that includes it is being saved,
      * and two clicks from making two bills.
      */
-    private function exclusive(callable $work): mixed
+    public function exclusive(callable $work): mixed
     {
         $got = DB::selectOne("SELECT GET_LOCK(CONCAT(LEFT(DATABASE(), 40), '.office_cab'), 10) AS ok");
         if ((int) ($got->ok ?? 0) !== 1) {
@@ -176,7 +188,7 @@ class CabService
         }
     }
 
-    private function log(int $by, string $action, string $type, int $id, array $details): void
+    public function log(int $by, string $action, string $type, int $id, array $details): void
     {
         DB::table('activity_log')->insert([
             'user_id' => $by ?: null, 'action' => $action, 'entity_type' => $type, 'entity_id' => $id,
@@ -206,12 +218,11 @@ class CabService
         return $cab === null ? 'No cab' : $cab->owner_name . ($cab->vehicle_no !== '' ? " ({$cab->vehicle_no})" : '');
     }
 
-    public function saveCab(?int $id, array $in, int $by): int
+    private static function cabRow(array $in): array
     {
         $row = [
             'owner_name'  => self::text($in['owner_name'] ?? '', 120),
             'vehicle_no'  => mb_strtoupper(self::text($in['vehicle_no'] ?? '', 40)),
-            'driver_name' => self::text($in['driver_name'] ?? '', 120),
             'phone'       => self::text($in['phone'] ?? '', 40),
             'address'     => self::text($in['address'] ?? '', 255),
             'pay_details' => self::text($in['pay_details'] ?? '', 255),
@@ -219,19 +230,36 @@ class CabService
         if ($row['owner_name'] === '') {
             throw new \DomainException("Enter the cab owner's name: the cab company or the driver.");
         }
-        return $this->exclusive(function () use ($id, $row, $by) {
+        return $row;
+    }
+
+    /** A new cab starts with its rate and times, and usually its first driver, so nothing is half set up. */
+    public function addCab(array $in, int $by): int
+    {
+        $row    = self::cabRow($in);
+        $plan   = CabRecord::planRow($in);
+        $driver = self::text($in['driver'] ?? '', 80);
+        return $this->exclusive(function () use ($row, $plan, $driver, $in, $by) {
             $now = date('Y-m-d H:i:s');
-            if ($id === null) {
-                $id = (int) DB::table('cabs')->insertGetId($row + ['active' => 1, 'created_by' => $by ?: null, 'created_at' => $now, 'updated_at' => $now]);
-                $this->log($by, 'cab_added', 'cabs', $id, $row);
-            } else {
-                if (!$this->cab($id)) {
-                    throw new \DomainException('That cab was not found.');
-                }
-                DB::table('cabs')->where('id', $id)->update($row + ['updated_at' => $now]);
-                $this->log($by, 'cab_updated', 'cabs', $id, $row);
+            $id  = (int) DB::table('cabs')->insertGetId($row + ['driver_name' => '', 'active' => 1, 'created_by' => $by ?: null, 'created_at' => $now, 'updated_at' => $now]);
+            DB::table('cab_plans')->insert($plan + ['cab_id' => $id, 'created_by' => $by ?: null, 'created_at' => $now]);
+            $this->log($by, 'cab_added', 'cabs', $id, $row + $plan);
+            if ($driver !== '') {
+                $this->record()->putDriver($id, null, ['name' => $driver, 'phone' => $in['driver_phone'] ?? '', 'lang' => $in['lang'] ?? 'pa'], $by);
             }
             return $id;
+        });
+    }
+
+    public function saveCab(int $id, array $in, int $by): void
+    {
+        $row = self::cabRow($in);
+        $this->exclusive(function () use ($id, $row, $by) {
+            if (!$this->cab($id)) {
+                throw new \DomainException('That cab was not found.');
+            }
+            DB::table('cabs')->where('id', $id)->update($row + ['updated_at' => date('Y-m-d H:i:s')]);
+            $this->log($by, 'cab_updated', 'cabs', $id, $row);
         });
     }
 
@@ -243,16 +271,12 @@ class CabService
             if (!$cab) {
                 throw new \DomainException('That cab was not found.');
             }
-            $today  = date('Y-m-d');
-            $riders = DB::table('cab_users')->where(fn($q) => $q->whereNull('ends_on')->orWhere('ends_on', '>=', $today))->pluck('name', 'id')->all();
-            $terms  = $this->terms(array_keys($riders));
-            foreach ($riders as $uid => $name) {
-                $latest = end($terms[$uid]);
-                if ($latest && (int) $latest->cab_id === $id) {
-                    throw new \DomainException("{$name} still uses this cab. Move everyone to another cab first, or set their last day.");
+            $used = DB::table('cab_runs')->where('cab_id', $id)->exists() || DB::table('cab_invoices')->where('cab_id', $id)->exists()
+                || DB::table('cab_user_terms')->where('cab_id', $id)->exists() || DB::table('cab_users')->where('cab_id', $id)->exists();
+            if (!$used) {
+                foreach (['cab_plans', 'cab_calendar', 'cab_drivers', 'cab_alerts'] as $t) {
+                    DB::table($t)->where('cab_id', $id)->delete();
                 }
-            }
-            if (!DB::table('cab_user_terms')->where('cab_id', $id)->exists() && !DB::table('cab_invoices')->where('cab_id', $id)->exists()) {
                 DB::table('cabs')->where('id', $id)->delete();
                 $this->log($by, 'cab_deleted', 'cabs', $id, ['owner' => $cab->owner_name]);
                 return 'deleted';
@@ -271,7 +295,7 @@ class CabService
     }
 
     // =========================================================================
-    // Cab users and their rates
+    // Cab users: who rides, and in which cab. No money here.
     // =========================================================================
 
     public function user(int $id): ?object
@@ -279,41 +303,9 @@ class CabService
         return DB::table('cab_users')->where('id', $id)->first();
     }
 
-    /** People using the cab on any day of the period, by name. */
-    public function usersBetween(string $start, string $end): array
-    {
-        return DB::table('cab_users')->where('starts_on', '<=', $end)
-            ->where(fn($q) => $q->whereNull('ends_on')->orWhere('ends_on', '>=', $start))
-            ->orderBy('name')->orderBy('id')->get()->keyBy('id')->all();
-    }
-
     public function allUsers(): array
     {
         return DB::table('cab_users')->orderBy('name')->orderBy('id')->get()->keyBy('id')->all();
-    }
-
-    /** cab user id => their terms, oldest first. Every id asked for is present. */
-    public function terms(array $ids): array
-    {
-        $out = array_fill_keys(array_map('intval', $ids), []);
-        if ($out) {
-            foreach (DB::table('cab_user_terms')->whereIn('cab_user_id', array_keys($out))->orderBy('from_date')->get() as $t) {
-                $out[(int) $t->cab_user_id][] = $t;
-            }
-        }
-        return $out;
-    }
-
-    /** The terms in force on a date: the latest that had started, else the first ones. */
-    public static function termOn(array $terms, string $date): ?object
-    {
-        $hit = null;
-        foreach ($terms as $t) {
-            if ($t->from_date <= $date) {
-                $hit = $t;
-            }
-        }
-        return $hit ?? ($terms[0] ?? null);
     }
 
     /** CRM staff who could be picked as a cab user. */
@@ -322,365 +314,60 @@ class CabService
         return DB::table('users')->where('status', 'active')->whereNull('deleted_at')->orderBy('name')->get(['id', 'name', 'role'])->keyBy('id')->all();
     }
 
-    /**
-     * Add ($id null) or change a cab user.
-     * On a change, a different cab or rate applies from $in['terms_from'].
-     */
     public function saveUser(?int $id, array $in, int $by): int
     {
         $userId = (int) ($in['user_id'] ?? 0) ?: null;
-        $name   = self::text($in['name'] ?? '', 120);
-        if ($userId !== null) {
-            $staff = DB::table('users')->where('id', $userId)->whereNull('deleted_at')->first(['id', 'name']);
-            if (!$staff) {
-                throw new \DomainException('That staff member was not found. Pick them again.');
-            }
-            $name = $name !== '' ? $name : self::text($staff->name, 120);
+        $row = ['user_id' => $userId, 'name' => self::text($in['name'] ?? '', 120), 'area' => self::text($in['area'] ?? '', 120),
+            'phone' => self::text($in['phone'] ?? '', 40), 'cab_id' => (int) ($in['cab_id'] ?? 0) ?: null];
+        $ends = trim((string) ($in['ends_on'] ?? ''));
+        $row['ends_on'] = $ends === '' ? null : self::date($ends);
+        if ($row['name'] === '') {
+            throw new \DomainException("Enter the person's name.");
         }
-        if ($name === '') {
-            throw new \DomainException('Pick a staff member, or type the name of the person.');
+        if ($ends !== '' && $row['ends_on'] === null) {
+            throw new \DomainException("Enter the last day as a real date, or leave it empty.");
         }
-        $starts = self::date($in['starts_on'] ?? '');
-        if ($starts === null) {
-            throw new \DomainException('Enter the first day they use the cab.');
-        }
-        $ends = null;
-        if (trim((string) ($in['ends_on'] ?? '')) !== '') {
-            $ends = self::date($in['ends_on']);
-            if ($ends === null) {
-                throw new \DomainException('The last day is not a real date.');
-            }
-            if ($ends < $starts) {
-                throw new \DomainException('The last day is before the first day.');
-            }
-        }
-        $rate      = self::money($in['rate'] ?? '', 'the daily rate');
-        $staffRate = trim((string) ($in['staff_rate'] ?? '')) === '' ? $rate : self::money($in['staff_rate'], 'what the staff member pays');
-        if ($rate <= 0 && $staffRate <= 0) {
-            throw new \DomainException('Enter the daily rate.');
-        }
-        $cabId = (int) ($in['cab_id'] ?? 0);
-
-        return $this->exclusive(function () use ($id, $in, $by, $userId, $name, $starts, $ends, $rate, $staffRate, $cabId) {
-            $now = date('Y-m-d H:i:s');
-            $cab = $this->cab($cabId);
-            $old = $id !== null ? $this->user($id) : null;
-            if ($id !== null && !$old) {
+        return $this->exclusive(function () use ($id, $row, $userId, $by) {
+            $was = $id !== null ? $this->user($id) : null;
+            if ($id !== null && !$was) {
                 throw new \DomainException('That cab user was not found.');
             }
-            $terms   = $id !== null ? $this->terms([$id])[$id] : [];
-            $current = $terms ? end($terms) : null;
-            if (!$cab || (!$cab->active && (int) ($current->cab_id ?? 0) !== $cabId)) {
-                throw new \DomainException('Pick which cab they use.');
+            if ($row['cab_id'] === null || !$this->cab($row['cab_id'])) {
+                throw new \DomainException('Choose the cab they use.');
+            }
+            if ($row['ends_on'] !== null && $row['ends_on'] < ($was->starts_on ?? date('Y-m-d'))) {
+                throw new \DomainException('The last day is before they started using the cab.');
             }
             if ($userId !== null) {
-                $clash = DB::table('cab_users')->where('user_id', $userId)->when($id !== null, fn($q) => $q->where('id', '!=', $id))
-                    ->when($ends !== null, fn($q) => $q->where('starts_on', '<=', $ends))
-                    ->where(fn($q) => $q->whereNull('ends_on')->orWhere('ends_on', '>=', $starts))->first();
-                if ($clash) {
-                    throw new \DomainException("{$clash->name} is already on the cab list for those dates.");
+                if ((int) ($was->user_id ?? 0) !== $userId && !isset($this->staff()[$userId])) {
+                    throw new \DomainException('That staff member is not active in the CRM.');
+                }
+                $twin = DB::table('cab_users')->where('user_id', $userId)->when($id, fn($q) => $q->where('id', '!=', $id))
+                    ->where(fn($q) => $q->whereNull('ends_on')->orWhere('ends_on', '>=', date('Y-m-d')))->value('name');
+                if ($twin !== null && ($row['ends_on'] === null || $row['ends_on'] >= date('Y-m-d'))) {
+                    throw new \DomainException("{$twin} is already on the cab list.");
                 }
             }
-            $row = ['user_id' => $userId, 'name' => $name, 'area' => self::text($in['area'] ?? '', 120), 'phone' => self::text($in['phone'] ?? '', 40),
-                'starts_on' => $starts, 'ends_on' => $ends, 'updated_at' => $now];
-
+            $now = date('Y-m-d H:i:s');
             if ($id === null) {
-                $id = (int) DB::table('cab_users')->insertGetId($row + ['created_by' => $by ?: null, 'created_at' => $now]);
-                DB::table('cab_user_terms')->insert(['cab_user_id' => $id, 'from_date' => $starts, 'cab_id' => $cabId, 'rate' => $rate,
-                    'staff_rate' => $staffRate, 'created_by' => $by ?: null, 'created_at' => $now]);
-                $this->log($by, 'cab_user_added', 'cab_users', $id, ['name' => $name, 'cab_id' => $cabId, 'rate' => $rate, 'staff_rate' => $staffRate, 'from' => $starts]);
-                return $id;
+                $id = (int) DB::table('cab_users')->insertGetId($row + ['starts_on' => date('Y-m-d'), 'created_by' => $by ?: null, 'created_at' => $now, 'updated_at' => $now]);
+                $this->log($by, 'cab_user_added', 'cab_users', $id, $row);
+            } else {
+                DB::table('cab_users')->where('id', $id)->update($row + ['updated_at' => $now]);
+                $this->log($by, 'cab_user_updated', 'cab_users', $id, $row);
             }
-
-            // Days already marked have to stay inside the first and last day
-            $used = DB::table('cab_days')->where('cab_user_id', $id)->where('status', '!=', 'none')->selectRaw('MIN(day) AS a, MAX(day) AS z')->first();
-            if ($used && $used->a !== null && $used->a < $starts) {
-                throw new \DomainException('The cab is already marked for ' . self::nice($used->a) . ', so the first day can\'t be later than that.');
-            }
-            if ($used && $used->z !== null && $ends !== null && $used->z > $ends) {
-                throw new \DomainException('The cab is already marked for ' . self::nice($used->z) . ', so the last day can\'t be before that.');
-            }
-            DB::table('cab_days')->where('cab_user_id', $id)
-                ->where(fn($q) => $q->where('day', '<', $starts)->when($ends !== null, fn($w) => $w->orWhere('day', '>', $ends)))->delete();
-            DB::table('cab_users')->where('id', $id)->update($row);
-
-            $changed = !$current || (int) $current->cab_id !== $cabId
-                || round((float) $current->rate, 2) !== $rate || round((float) $current->staff_rate, 2) !== $staffRate;
-            $details = ['name' => $name, 'starts_on' => $starts, 'ends_on' => $ends];
-            if ($changed) {
-                $from = self::date($in['terms_from'] ?? '');
-                if ($from === null) {
-                    throw new \DomainException('Enter the date the new rate or cab starts from.');
-                }
-                $from = max($from, $starts);
-                if ($ends !== null && $from > $ends) {
-                    throw new \DomainException('The new rate starts after their last day.');
-                }
-                $billedTo = $this->billedUntil($id, $terms, $cabId, $from);
-                if ($billedTo !== null) {
-                    throw new \DomainException('Days up to ' . self::nice($billedTo) . ' are already billed. The new rate or cab can start from '
-                        . self::nice((new \DateTimeImmutable($billedTo))->modify('+1 day')->format('Y-m-d')) . '.');
-                }
-                DB::table('cab_user_terms')->where('cab_user_id', $id)->where('from_date', '>=', $from)->delete();
-                DB::table('cab_user_terms')->insert(['cab_user_id' => $id, 'from_date' => $from, 'cab_id' => $cabId, 'rate' => $rate,
-                    'staff_rate' => $staffRate, 'created_by' => $by ?: null, 'created_at' => $now]);
-                $details += ['cab_id' => $cabId, 'rate' => $rate, 'staff_rate' => $staffRate, 'from' => $from,
-                    'was' => $current ? ['cab_id' => (int) $current->cab_id, 'rate' => (float) $current->rate, 'staff_rate' => (float) $current->staff_rate] : null];
-            }
-            $this->log($by, 'cab_user_updated', 'cab_users', $id, $details);
             return $id;
         });
     }
 
-    /** Last billed day on or after $from that new terms would alter, or null when none. */
-    private function billedUntil(int $id, array $terms, int $newCabId, string $from): ?string
-    {
-        $last  = null;
-        $marks = DB::table('cab_days')->where('cab_user_id', $id)->where('day', '>=', $from)->where('status', '!=', 'none')->pluck('day')->all();
-        foreach (DB::table('cab_invoices')->where('status', '!=', 'cancelled')->where('period_end', '>=', $from)->get() as $inv) {
-            $hit = false;
-            if ($inv->kind === 'staff') {
-                $hit = (int) $inv->cab_user_id === $id;
-            } else {
-                foreach ($marks as $day) {
-                    if ($day >= $inv->period_start && $day <= $inv->period_end
-                        && ((int) $inv->cab_id === $newCabId || (int) $inv->cab_id === (int) (self::termOn($terms, $day)->cab_id ?? 0))) {
-                        $hit = true;
-                        break;
-                    }
-                }
-            }
-            if ($hit && ($last === null || $inv->period_end > $last)) {
-                $last = $inv->period_end;
-            }
-        }
-        return $last;
-    }
-
-    /** Only for someone added by mistake: refuses once any day or bill exists. */
     public function deleteUser(int $id, int $by): void
     {
         $this->exclusive(function () use ($id, $by) {
             $user = $this->user($id);
-            if (!$user) {
-                throw new \DomainException('That cab user was not found.');
+            if ($user) {
+                DB::table('cab_users')->where('id', $id)->delete();
+                $this->log($by, 'cab_user_removed', 'cab_users', $id, ['name' => $user->name]);
             }
-            if (DB::table('cab_days')->where('cab_user_id', $id)->where('status', '!=', 'none')->exists()
-                || DB::table('cab_invoices')->where('cab_user_id', $id)->exists()) {
-                throw new \DomainException("{$user->name} has cab days on record. Set their last day instead, so past bills stay correct.");
-            }
-            DB::table('cab_days')->where('cab_user_id', $id)->delete();
-            DB::table('cab_user_terms')->where('cab_user_id', $id)->delete();
-            DB::table('cab_users')->where('id', $id)->delete();
-            $this->log($by, 'cab_user_deleted', 'cab_users', $id, ['name' => $user->name]);
-        });
-    }
-
-    // =========================================================================
-    // Days
-    // =========================================================================
-
-    /** Bills that lock days in the period. */
-    private function locks(string $start, string $end): array
-    {
-        return DB::table('cab_invoices')->where('status', '!=', 'cancelled')
-            ->where('period_start', '<=', $end)->where('period_end', '>=', $start)
-            ->get(['id', 'invoice_no', 'kind', 'cab_id', 'cab_user_id', 'period_start', 'period_end'])->all();
-    }
-
-    /** The bill covering this person on this day, or null. */
-    private static function lockOn(array $locks, int $userId, ?object $term, string $day): ?object
-    {
-        foreach ($locks as $l) {
-            if ($day < $l->period_start || $day > $l->period_end) {
-                continue;
-            }
-            if ($l->kind === 'staff' ? (int) $l->cab_user_id === $userId : ($term && (int) $l->cab_id === (int) $term->cab_id)) {
-                return $l;
-            }
-        }
-        return null;
-    }
-
-    private static function rides(object $user, string $day): bool
-    {
-        return $user->starts_on <= $day && ($user->ends_on === null || $user->ends_on >= $day);
-    }
-
-    /**
-     * The register for a period: one row per person, one cell per day.
-     * cell = [status|null, note, open (can be marked), lock (bill number|null), lock_id]
-     */
-    public function register(string $start, string $end): array
-    {
-        $today = date('Y-m-d');
-        $users = $this->usersBetween($start, $end);
-        $terms = $this->terms(array_keys($users));
-        $locks = $this->locks($start, $end);
-        $cabs  = $this->cabs();
-        $marks = [];
-        if ($users) {
-            foreach (DB::table('cab_days')->whereIn('cab_user_id', array_keys($users))->whereBetween('day', [$start, $end])->get() as $m) {
-                $marks[(int) $m->cab_user_id][$m->day] = $m;
-            }
-        }
-        $days = self::dates($start, $end);
-        $rows = [];
-        $came = array_fill_keys($days, 0);
-        $sum  = ['days' => 0.0, 'owner' => 0.0, 'staff' => 0.0];
-        foreach ($users as $id => $u) {
-            $cells = [];
-            foreach ($days as $d) {
-                $term = self::termOn($terms[$id], $d);
-                $lock = self::lockOn($locks, $id, $term, $d);
-                $m    = $marks[$id][$d] ?? null;
-                $cells[$d] = ['status' => $m->status ?? null, 'note' => $m->note ?? '',
-                    'open' => self::rides($u, $d) && $d <= $today && !$lock, 'rides' => self::rides($u, $d),
-                    'lock' => $lock->invoice_no ?? null, 'lock_id' => $lock ? (int) $lock->id : null];
-                if ($m && $m->status !== 'none') {
-                    $came[$d]++;
-                }
-            }
-            $t = $this->tally($marks[$id] ?? [], $terms[$id]);
-            $latest = self::termOn($terms[$id], min($end, $u->ends_on ?? $end));
-            $rows[$id] = ['user' => $u, 'term' => $latest, 'cab' => $latest ? ($cabs[(int) $latest->cab_id] ?? null) : null,
-                'cells' => $cells, 'days' => $t['days'], 'owner' => $t['owner'], 'staff' => $t['staff']];
-            foreach ($sum as $k => $v) {
-                $sum[$k] = $v + $t[$k];
-            }
-        }
-        $differs = false;
-        foreach ($rows as $r) {
-            $differs = $differs || round($r['owner'], 2) !== round($r['staff'], 2);
-        }
-        return ['days' => $days, 'rows' => $rows, 'came' => $came, 'sum' => $sum, 'differs' => $differs, 'cabs' => $cabs];
-    }
-
-    /**
-     * Days and money for one person's marks.
-     * @param array $marks  day => row with ->status
-     * @return array{days: float, owner: float, staff: float}
-     */
-    private function tally(array $marks, array $terms): array
-    {
-        $out = ['days' => 0.0];
-        foreach (['owner' => 'rate', 'staff' => 'staff_rate'] as $kind => $field) {
-            $out[$kind] = array_sum(array_column($this->lines($marks, $terms, $field), 'amount'));
-        }
-        foreach ($marks as $m) {
-            $out['days'] += self::STATUSES[$m->status][1];
-        }
-        return $out;
-    }
-
-    /** One line per daily rate: full days, half days, total days, amount. */
-    private function lines(array $marks, array $terms, string $field, ?int $onlyCab = null): array
-    {
-        ksort($marks);
-        $lines = [];
-        foreach ($marks as $day => $m) {
-            $share = self::STATUSES[$m->status][1];
-            $term  = self::termOn($terms, (string) $day);
-            if ($share <= 0 || !$term || ($onlyCab !== null && (int) $term->cab_id !== $onlyCab)) {
-                continue;
-            }
-            $rate = round((float) $term->{$field}, 2);
-            $key  = number_format($rate, 2, '.', '');
-            $lines[$key] ??= ['rate' => $rate, 'full' => 0, 'half' => 0, 'days' => 0.0, 'amount' => 0.0];
-            $lines[$key][$share === 1.0 ? 'full' : 'half']++;
-            $lines[$key]['days'] += $share;
-        }
-        foreach ($lines as &$l) {
-            $l['amount'] = round($l['days'] * $l['rate'], 2);
-        }
-        unset($l);
-        return array_values($lines);
-    }
-
-    private function checkDay(mixed $day): string
-    {
-        $day = self::date($day);
-        if ($day === null) {
-            throw new \DomainException('That is not a real date.');
-        }
-        if ($day > date('Y-m-d')) {
-            throw new \DomainException("That day hasn't come yet.");
-        }
-        return $day;
-    }
-
-    /**
-     * Mark one day for one person. $status '' clears the mark. $note null leaves the note as it is.
-     */
-    public function mark(int $userId, mixed $day, string $status, ?string $note, int $by): void
-    {
-        $day = $this->checkDay($day);
-        if ($status !== '' && !isset(self::STATUSES[$status])) {
-            throw new \DomainException('Choose what happened that day.');
-        }
-        $this->exclusive(function () use ($userId, $day, $status, $note, $by) {
-            $user = $this->user($userId);
-            if (!$user) {
-                throw new \DomainException('That cab user was not found. Refresh the page.');
-            }
-            if (!self::rides($user, $day)) {
-                throw new \DomainException("{$user->name} wasn't using the cab on " . self::nice($day) . '.');
-            }
-            $term = self::termOn($this->terms([$userId])[$userId], $day);
-            $lock = self::lockOn($this->locks($day, $day), $userId, $term, $day);
-            if ($lock) {
-                throw new \DomainException(self::nice($day, 'j F') . " is already billed on {$lock->invoice_no}. Cancel that bill first if the day is wrong.");
-            }
-            $this->put($userId, $day, $status, $note, $by);
-        });
-    }
-
-    private function put(int $userId, string $day, string $status, ?string $note, int $by): void
-    {
-        $at = ['cab_user_id' => $userId, 'day' => $day];
-        if ($status === '') {
-            DB::table('cab_days')->where($at)->delete();
-            return;
-        }
-        $row = ['status' => $status, 'updated_by' => $by ?: null, 'updated_at' => date('Y-m-d H:i:s')];
-        if ($note !== null) {
-            $row['note'] = self::text($note, 200);
-        }
-        DB::table('cab_days')->updateOrInsert($at, $row);
-    }
-
-    /**
-     * Mark everyone for one day. People already marked are only changed when $overwrite
-     * is on; billed days are always left alone.
-     * @return array{done: int, locked: int}
-     */
-    public function markAll(mixed $day, string $status, bool $overwrite, int $by): array
-    {
-        $day = $this->checkDay($day);
-        if (!in_array($status, ['both', 'none'], true)) {
-            throw new \DomainException('Choose what happened that day.');
-        }
-        return $this->exclusive(function () use ($day, $status, $overwrite, $by) {
-            $users = $this->usersBetween($day, $day);
-            if (!$users) {
-                throw new \DomainException('Nobody was using the cab on that day.');
-            }
-            $terms = $this->terms(array_keys($users));
-            $locks = $this->locks($day, $day);
-            $have  = $overwrite ? [] : DB::table('cab_days')->where('day', $day)->pluck('cab_user_id')->flip()->all();
-            $done  = $locked = 0;
-            foreach ($users as $id => $u) {
-                if (isset($have[$id])) {
-                    continue;
-                }
-                if (self::lockOn($locks, $id, self::termOn($terms[$id], $day), $day)) {
-                    $locked++;
-                    continue;
-                }
-                $this->put($id, $day, $status, null, $by);
-                $done++;
-            }
-            return ['done' => $done, 'locked' => $locked];
         });
     }
 
@@ -755,103 +442,70 @@ class CabService
         return $out;
     }
 
-    /** Refuse a second bill for days that are already on one of the same kind. */
-    private function checkNotBilled(string $kind, int $forId, string $start, string $end): void
+    /** Bills (not cancelled) that cover any of these days for this cab. */
+    public function locks(int $cabId, string $start, string $end): array
     {
-        $hit = DB::table('cab_invoices')->where('kind', $kind)->where($kind === 'owner' ? 'cab_id' : 'cab_user_id', $forId)
-            ->where('status', '!=', 'cancelled')->where('period_start', '<=', $end)->where('period_end', '>=', $start)
-            ->orderByDesc('period_end')->first();
-        if ($hit) {
-            throw new \DomainException("{$hit->party_name} is already billed for " . self::periodLabel($hit->period_start, $hit->period_end)
-                . " on {$hit->invoice_no}. Choose days after that, or cancel that bill first.");
-        }
+        return DB::table('cab_invoices')->where('kind', 'owner')->where('cab_id', $cabId)->where('status', '!=', 'cancelled')
+            ->where('period_start', '<=', $end)->where('period_end', '>=', $start)
+            ->orderByDesc('period_end')->get(['id', 'invoice_no', 'party_name', 'period_start', 'period_end'])->all();
     }
 
     /**
-     * Work out a bill without saving it. Returns everything that gets printed,
-     * plus 'unmarked' (name => days not filled in, billed as "didn't come") and
-     * 'riding' (day => how many people should have been marked). Those two aren't saved.
+     * Work out a cab bill without saving it. Returns everything that gets printed.
+     * Refuses while any day in it still needs the driver or an admin.
      */
-    public function draft(string $kind, int $forId, mixed $start, mixed $end, mixed $extras = [], mixed $notes = ''): array
+    public function draft(int $cabId, mixed $start, mixed $end, mixed $extras = [], mixed $notes = ''): array
     {
         [$start, $end] = $this->checkPeriod($start, $end);
         $extras = $this->checkExtras($extras);
-        if ($kind === 'owner') {
-            $cab = $this->cab($forId);
-            if (!$cab) {
-                throw new \DomainException('Pick the cab to bill for.');
-            }
-            $users = $this->usersBetween($start, $end);
-            $party = ['name' => $cab->owner_name, 'vehicle_no' => $cab->vehicle_no, 'driver_name' => $cab->driver_name, 'phone' => $cab->phone,
-                'address' => $cab->address, 'pay_details' => $cab->pay_details];
-        } elseif ($kind === 'staff') {
-            $user = $this->user($forId);
-            if (!$user) {
-                throw new \DomainException('Pick the person to bill.');
-            }
-            if ($user->starts_on > $end || ($user->ends_on !== null && $user->ends_on < $start)) {
-                throw new \DomainException("{$user->name} wasn't using the cab on those days.");
-            }
-            $users = [(int) $user->id => $user];
-            $party = ['name' => $user->name, 'area' => $user->area, 'phone' => $user->phone];
-        } else {
-            throw new \DomainException('Choose which kind of bill to make.');
+        $cab = $this->cab($cabId);
+        if (!$cab) {
+            throw new \DomainException('Pick the cab to bill for.');
         }
-        $this->checkNotBilled($kind, $forId, $start, $end);
-
-        $terms = $this->terms(array_keys($users));
-        $marks = [];
-        if ($users) {
-            foreach (DB::table('cab_days')->whereIn('cab_user_id', array_keys($users))->whereBetween('day', [$start, $end])->get() as $m) {
-                $marks[(int) $m->cab_user_id][$m->day] = $m;
+        if ($hit = $this->locks($cabId, $start, $end)[0] ?? null) {
+            throw new \DomainException('This cab is already billed for ' . self::periodLabel($hit->period_start, $hit->period_end)
+                . " on {$hit->invoice_no}. Choose days after that, or cancel that bill first.");
+        }
+        $days = $this->record()->days($cab, $start, $end);
+        $by   = ['missing' => [], 'check' => [], 'open' => [], 'next' => []];
+        foreach ($days as $d => $x) {
+            if (isset($by[$x['status']])) {
+                $by[$x['status']][] = $d;
             }
         }
-        $days  = self::dates($start, $end);
-        $lines = $grid = $unmarked = $riding = [];
-        $cabsSeen = [];
-        foreach ($users as $id => $u) {
-            $mine = [];
-            $here = 0;   // days this person was in this cab at all
-            foreach ($days as $d) {
-                $term = self::termOn($terms[$id], $d);
-                if (!self::rides($u, $d) || !$term || ($kind === 'owner' && (int) $term->cab_id !== $forId)) {
-                    continue;
-                }
-                $here++;
-                $riding[$d] = ($riding[$d] ?? 0) + 1;
-                $cabsSeen[(int) $term->cab_id] = true;
-                if (isset($marks[$id][$d])) {
-                    $mine[$d] = $marks[$id][$d]->status;
-                } else {
-                    $unmarked[$u->name][] = $d;
-                }
-            }
-            if ($here === 0) {
-                continue;
-            }
-            $count = 0.0;
-            foreach ($this->lines($marks[$id] ?? [], $terms[$id], $kind === 'owner' ? 'rate' : 'staff_rate', $kind === 'owner' ? $forId : null) as $l) {
-                $lines[] = ['user_id' => $id, 'name' => $u->name, 'area' => $u->area] + $l;
-                $count += $l['days'];
-            }
-            if ($count > 0 || $kind === 'staff') {
-                $grid[] = ['user_id' => $id, 'name' => $u->name, 'marks' => $mine];
+        if ($by['missing']) {
+            throw new \DomainException('These days are not filled in yet: ' . self::dayList($by['missing']) . '. Fill them on the Cab record, then make the bill.');
+        }
+        if ($by['check']) {
+            throw new \DomainException('These days are waiting for you to check: ' . self::dayList($by['check']) . '. Check them on the Cab record, then make the bill.');
+        }
+        if ($open = array_merge($by['open'], $by['next'])) {
+            sort($open);
+            throw new \DomainException(self::nice($open[0], 'l j F') . " isn't finished yet. " . ($open[0] > $start ? 'Bill up to ' . self::nice(self::addDays($open[0], -1), 'j F') . ', or wait.' : 'Wait until the cab has done the drop.'));
+        }
+        $lines = $grid = [];
+        foreach ($days as $d => $x) {
+            $grid[$d] = $x['status'];
+            if ($x['share'] > 0) {
+                $key = number_format($x['rate'], 2, '.', '');
+                $lines[$key] ??= ['rate' => $x['rate'], 'full' => 0, 'half' => 0, 'days' => 0.0, 'amount' => 0.0];
+                $lines[$key][$x['share'] === 1.0 ? 'full' : 'half']++;
+                $lines[$key]['days'] += $x['share'];
             }
         }
-        if ($kind === 'staff') {
-            $names = [];
-            foreach ($this->cabs() as $c) {
-                if (isset($cabsSeen[(int) $c->id])) {
-                    $names[] = self::cabLabel($c);
-                }
-            }
-            $party['cab'] = implode(', ', $names);
+        foreach ($lines as &$l) {
+            $l['amount'] = round($l['days'] * $l['rate'], 2);
         }
+        unset($l);
+        $lines    = array_values($lines);
         $subtotal = round(array_sum(array_column($lines, 'amount')), 2);
-        $total    = round($subtotal + array_sum(array_column($extras, 'amount')), 2);
-        return ['kind' => $kind, 'for_id' => $forId, 'company' => $this->company(), 'party' => $party, 'start' => $start, 'end' => $end,
-            'lines' => $lines, 'grid' => $grid, 'extras' => $extras, 'subtotal' => $subtotal, 'total' => $total,
-            'days' => round(array_sum(array_column($lines, 'days')), 1), 'notes' => self::notes($notes), 'unmarked' => $unmarked, 'riding' => $riding];
+        $drivers  = array_column(array_filter($this->record()->drivers($cabId), fn($v) => $v->active), 'name');
+        return ['v' => 2, 'kind' => 'owner', 'for_id' => $cabId, 'company' => $this->company(),
+            'party' => ['name' => $cab->owner_name, 'vehicle_no' => $cab->vehicle_no, 'driver_name' => implode(', ', $drivers), 'phone' => $cab->phone,
+                'address' => $cab->address, 'pay_details' => $cab->pay_details],
+            'start' => $start, 'end' => $end, 'lines' => $lines, 'grid' => $grid, 'extras' => $extras, 'subtotal' => $subtotal,
+            'total' => round($subtotal + array_sum(array_column($extras, 'amount')), 2),
+            'days' => round(array_sum(array_column($lines, 'days')), 1), 'notes' => self::notes($notes)];
     }
 
     /** Notes keep their line breaks. */
@@ -862,61 +516,20 @@ class CabService
         return mb_substr(trim((string) preg_replace("/\n{3,}/", "\n\n", $value)), 0, 600);
     }
 
-    private function checkWorthBilling(array $draft): void
+    public function createInvoice(int $cabId, mixed $start, mixed $end, mixed $extras, mixed $notes, int $by): int
     {
-        if ($draft['days'] <= 0) {
-            throw new \DomainException("The cab isn't marked as having come on any of those days, so there is nothing to bill.");
-        }
-        if ($draft['total'] < 0) {
-            throw new \DomainException('The deductions are more than the bill. Make them smaller.');
-        }
-        if ($draft['total'] == 0.0) {
-            throw new \DomainException($draft['subtotal'] == 0.0 ? "{$draft['party']['name']} pays nothing per day, so there is nothing to bill."
-                : 'The bill comes to zero, so there is nothing to save.');
-        }
-    }
-
-    public function createInvoice(string $kind, int $forId, mixed $start, mixed $end, mixed $extras, mixed $notes, int $by): int
-    {
-        return $this->exclusive(function () use ($kind, $forId, $start, $end, $extras, $notes, $by) {
-            $draft = $this->draft($kind, $forId, $start, $end, $extras, $notes);
-            $this->checkWorthBilling($draft);
+        return $this->exclusive(function () use ($cabId, $start, $end, $extras, $notes, $by) {
+            $draft = $this->draft($cabId, $start, $end, $extras, $notes);
+            if ($draft['days'] <= 0) {
+                throw new \DomainException("The cab didn't run on any of those days, so there is nothing to bill.");
+            }
+            if ($draft['total'] < 0) {
+                throw new \DomainException('The deductions are more than the bill. Make them smaller.');
+            }
+            if ($draft['total'] == 0.0) {
+                throw new \DomainException('The bill comes to zero, so there is nothing to save.');
+            }
             return $this->store($draft, $by);
-        });
-    }
-
-    /**
-     * One invoice each for everyone who owes something in the period.
-     * @return array{ready: list<array>, skipped: list<array{name: string, why: string}>}
-     */
-    public function staffDrafts(mixed $start, mixed $end, mixed $notes = ''): array
-    {
-        [$start, $end] = $this->checkPeriod($start, $end);
-        $ready = $skipped = [];
-        foreach ($this->usersBetween($start, $end) as $id => $u) {
-            try {
-                $draft = $this->draft('staff', $id, $start, $end, [], $notes);
-                $this->checkWorthBilling($draft);
-                $ready[] = $draft;
-            } catch (\DomainException $e) {
-                $skipped[] = ['name' => $u->name, 'why' => $e->getMessage()];
-            }
-        }
-        return ['ready' => $ready, 'skipped' => $skipped];
-    }
-
-    /** @return int how many were made */
-    public function createStaffInvoices(mixed $start, mixed $end, mixed $notes, int $by): int
-    {
-        return $this->exclusive(function () use ($start, $end, $notes, $by) {
-            $all = $this->staffDrafts($start, $end, $notes);
-            if (!$all['ready']) {
-                throw new \DomainException('Nobody has anything to pay for those days.');
-            }
-            foreach ($all['ready'] as $draft) {
-                $this->store($draft, $by);
-            }
-            return count($all['ready']);
         });
     }
 
@@ -928,10 +541,8 @@ class CabService
             ->selectRaw('MAX(CAST(SUBSTRING(invoice_no, ?) AS UNSIGNED)) AS n', [strlen($prefix) + 1])->value('n');
         $no  = $prefix . str_pad((string) ((int) $last + 1), 4, '0', STR_PAD_LEFT);
         $now = date('Y-m-d H:i:s');
-        unset($draft['unmarked'], $draft['riding']);
         $id = (int) DB::table('cab_invoices')->insertGetId([
-            'invoice_no' => $no, 'kind' => $draft['kind'],
-            'cab_id' => $draft['kind'] === 'owner' ? $draft['for_id'] : null, 'cab_user_id' => $draft['kind'] === 'staff' ? $draft['for_id'] : null,
+            'invoice_no' => $no, 'kind' => 'owner', 'cab_id' => $draft['for_id'], 'cab_user_id' => null,
             'party_name' => $draft['party']['name'], 'period_start' => $draft['start'], 'period_end' => $draft['end'],
             'days' => $draft['days'], 'total' => $draft['total'], 'data' => json_encode($draft, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
             'status' => 'unpaid', 'created_by' => $by ?: null, 'created_at' => $now, 'updated_at' => $now,
@@ -950,12 +561,12 @@ class CabService
         return $inv;
     }
 
-    /** @param array{kind?: string, status?: string, month?: string} $f */
+    /** @param array{cab?: int, status?: string, month?: string} $f */
     public function invoices(array $f = []): array
     {
         $q = DB::table('cab_invoices');
-        if (in_array($f['kind'] ?? '', ['owner', 'staff'], true)) {
-            $q->where('kind', $f['kind']);
+        if (!empty($f['cab'])) {
+            $q->where('cab_id', (int) $f['cab']);
         }
         if (in_array($f['status'] ?? '', ['unpaid', 'paid', 'cancelled'], true)) {
             $q->where('status', $f['status']);
@@ -966,12 +577,11 @@ class CabService
         return $q->orderByDesc('id')->limit(500)->get(['id', 'invoice_no', 'kind', 'party_name', 'period_start', 'period_end', 'days', 'total', 'status', 'paid_on'])->all();
     }
 
-    /** Still to pay: to cab owners, and from staff. */
+    /** Still to pay to cab owners. */
     public function unpaid(): array
     {
-        $rows = DB::table('cab_invoices')->where('status', 'unpaid')->selectRaw('kind, COUNT(*) AS n, SUM(total) AS total')->groupBy('kind')->get()->keyBy('kind');
-        $get  = fn(string $k): array => ['n' => (int) ($rows[$k]->n ?? 0), 'total' => (float) ($rows[$k]->total ?? 0)];
-        return ['owner' => $get('owner'), 'staff' => $get('staff')];
+        $r = DB::table('cab_invoices')->where('status', 'unpaid')->where('kind', 'owner')->selectRaw('COUNT(*) AS n, SUM(total) AS total')->first();
+        return ['n' => (int) ($r->n ?? 0), 'total' => (float) ($r->total ?? 0)];
     }
 
     /** Move a bill from one status to another, only if it is still where the page thought it was. */

@@ -36,6 +36,13 @@ class CsrfMiddleware
             return $handler->handle($request);
         }
 
+        // Exempt: the cab driver's phone app. It has no login cookie to abuse: the
+        // private link in the address is the only credential, and another site
+        // can't send it without already knowing it.
+        if (str_starts_with($request->getUri()->getPath(), '/driver/')) {
+            return $handler->handle($request);
+        }
+
         // 2. Only validate on state-changing methods
         $method = strtoupper($request->getMethod());
         if (in_array($method, ['POST', 'PUT', 'DELETE', 'PATCH'])) {

@@ -42,6 +42,14 @@
 .cabdoc .mk.both { background: #14213d; color: #ffffff; }
 .cabdoc .mk.pickup, .cabdoc .mk.drop { background: #f3e6c4; color: #6b4e10; }
 .cabdoc .key { font-size: 11px; color: #6b7280; margin: 8px 0 0; }
+.cabdoc .month { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
+.cabdoc .month span { font-size: 11px; font-weight: 600; color: #6b7280; padding-left: 8px; }
+.cabdoc .month div { border: 1px solid #e5e0d4; border-radius: 6px; padding: 4px 8px 5px; font-size: 11px; line-height: 1.35; color: #6b7280; min-height: 38px; }
+.cabdoc .month b { display: block; font-size: 12px; color: #1f2937; font-weight: 600; }
+.cabdoc .month .full { background: #14213d; border-color: #14213d; color: #dfe5f1; }
+.cabdoc .month .full b { color: #ffffff; }
+.cabdoc .month .half { background: #f3e6c4; border-color: #e6d3a0; color: #6b4e10; }
+.cabdoc .month .half b { color: #4a360a; }
 .cabdoc .foot { display: flex; justify-content: space-between; gap: 30px; margin-top: 26px; align-items: flex-end; break-inside: avoid; page-break-inside: avoid; }
 .cabdoc .foot .l { max-width: 420px; font-size: 12px; color: #374151; }
 .cabdoc .foot .l p { margin: 0 0 8px; white-space: pre-line; overflow-wrap: anywhere; }

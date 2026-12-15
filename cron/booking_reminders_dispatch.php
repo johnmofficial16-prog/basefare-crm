@@ -50,6 +50,14 @@ try {
     exit(1);
 }
 
+// Office Cab reminders ride along here; the CRM bell also triggers them, and each goes out once.
+try {
+    $cab = (new \App\Services\CabService())->record()->tick();
+    echo "  Cab reminders   : {$cab['driver']} to drivers, {$cab['admin']} to admins\n";
+} catch (\Throwable $e) {
+    error_log('[booking_reminders_dispatch] cab: ' . $e->getMessage());
+}
+
 // Unconditional heartbeat — see the note in auto_clockout.php. Dispatch rows
 // only appear when a reminder actually fires, so silence here was ambiguous
 // between "nothing due" and "not running at all".

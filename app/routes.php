@@ -15,6 +15,7 @@ use App\Controllers\AnalyticsController;
 use App\Controllers\ChargebackController;
 use App\Controllers\ReminderController;
 use App\Controllers\CabController;
+use App\Controllers\DriverController;
 use App\Controllers\CallLogController;
 use App\Controllers\KraController;
 use App\Controllers\ChatController;
@@ -157,24 +158,29 @@ $app->group('/payroll', function ($group) {
 ->add(new AuthMiddleware([User::ROLE_ADMIN]));
 
 // ==========================================================================
-// Office Cab (admin only): which days the cab came, who uses it, and the bills.
+// Office Cab (admin only): which days the cab ran, the cabs and drivers, and the bills.
 // ==========================================================================
 $app->group('/cabs', function ($group) {
-    $group->get('',                                    [CabController::class, 'register']);
-    $group->get('/day/{date:\d{4}-\d{2}-\d{2}}',       [CabController::class, 'day']);
-    $group->post('/mark',                              [CabController::class, 'mark']);          // AJAX
-    $group->post('/mark-all',                          [CabController::class, 'markAll']);
+    $group->get('',                                    [CabController::class, 'record']);
+    $group->post('/day',                               [CabController::class, 'setDay']);
+    $group->post('/days',                              [CabController::class, 'setDays']);
+    $group->get('/list',                               [CabController::class, 'cabs']);
+    $group->get('/cab/new',                            [CabController::class, 'cabNew']);
+    $group->post('/cab/new',                           [CabController::class, 'addCab']);
+    $group->get('/cab/{id:[0-9]+}',                    [CabController::class, 'cab']);
+    $group->post('/cab/{id:[0-9]+}',                   [CabController::class, 'saveCab']);
+    $group->post('/cab/{id:[0-9]+}/plan',              [CabController::class, 'savePlan']);
+    $group->post('/cab/{id:[0-9]+}/plan/{plan:[0-9]+}/remove', [CabController::class, 'removePlan']);
+    $group->post('/cab/{id:[0-9]+}/driver',            [CabController::class, 'saveDriver']);
+    $group->post('/cab/{id:[0-9]+}/driver/{driver:[0-9]+}', [CabController::class, 'saveDriver']);
+    $group->post('/cab/{id:[0-9]+}/driver/{driver:[0-9]+}/{action:link|stop|start}', [CabController::class, 'driverAction']);
+    $group->post('/cab/{id:[0-9]+}/{action:remove|restore}', [CabController::class, 'cabAction']);
     $group->get('/users',                              [CabController::class, 'users']);
     $group->get('/users/new',                          [CabController::class, 'userForm']);
     $group->post('/users/new',                         [CabController::class, 'saveUser']);
     $group->get('/users/{id:[0-9]+}',                  [CabController::class, 'userForm']);
     $group->post('/users/{id:[0-9]+}',                 [CabController::class, 'saveUser']);
     $group->post('/users/{id:[0-9]+}/delete',          [CabController::class, 'deleteUser']);
-    $group->get('/cab/new',                            [CabController::class, 'cabForm']);
-    $group->post('/cab/new',                           [CabController::class, 'saveCab']);
-    $group->get('/cab/{id:[0-9]+}',                    [CabController::class, 'cabForm']);
-    $group->post('/cab/{id:[0-9]+}',                   [CabController::class, 'saveCab']);
-    $group->post('/cab/{id:[0-9]+}/{action:remove|restore}', [CabController::class, 'cabAction']);
     $group->get('/invoices',                           [CabController::class, 'invoices']);
     $group->get('/invoices/new',                       [CabController::class, 'invoiceForm']);
     $group->post('/invoices/preview',                  [CabController::class, 'preview']);       // AJAX
@@ -186,6 +192,15 @@ $app->group('/cabs', function ($group) {
 ->add(new AttendanceGateMiddleware())
 ->add(new IpRestrictionMiddleware())
 ->add(new AuthMiddleware([User::ROLE_ADMIN]));
+
+// The cab driver's phone app. Outside the CRM login and the office network on purpose:
+// the private link is the key, and it opens only that driver's own cab days.
+$app->group('/driver/{token:[A-Za-z0-9_-]{16,64}}', function ($group) {
+    $group->get('',                  [DriverController::class, 'app']);
+    $group->get('/app.webmanifest',  [DriverController::class, 'manifest']);
+    $group->get('/data',             [DriverController::class, 'data']);
+    $group->map(['GET', 'POST'], '/save', [DriverController::class, 'save']);
+});
 
 // ==========================================================================
 // AI Buddy — maintenance surface (admin OR users.is_dev; the role list here

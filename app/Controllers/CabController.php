@@ -3,37 +3,51 @@
 namespace App\Controllers;
 
 use App\Models\User;
+use App\Services\CabRecord;
 use App\Services\CabService;
+use Illuminate\Database\Capsule\Manager as DB;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
 /**
- * Office Cab: the days the cab came, who uses it, and the bills. Admins only.
+ * Office Cab: the days the cab ran, the cabs and their drivers, who uses them, and the bills. Admins only.
  *
- *   GET  /cabs                        month register
- *   GET  /cabs/day/{date}             one day, everyone
- *   POST /cabs/mark                   one person, one day        (JSON)
- *   POST /cabs/mark-all               everyone, one day
- *   GET  /cabs/users                  people and cabs
- *   GET  /cabs/users/new|{id}         add / change a person      POST saves
- *   POST /cabs/users/{id}/delete
- *   GET  /cabs/cab/new|{id}           add / change a cab         POST saves
- *   POST /cabs/cab/{id}/remove|restore
- *   GET  /cabs/invoices               all bills
- *   GET  /cabs/invoices/new           make a bill, live preview  POST saves
- *   POST /cabs/invoices/preview       (JSON)
- *   GET  /cabs/invoices/{id}          the bill                   POST /{paid|unpaid|cancel}
- *   POST /cabs/company                office details printed on the bills
+ *   GET  /cabs                               month calendar (?cab=&month=)
+ *   POST /cabs/day                           one day: settle it, or change the plan for it
+ *   POST /cabs/days                          several days at once
+ *   GET  /cabs/list                          cabs
+ *   GET  /cabs/cab/new                       add a cab                POST saves
+ *   GET  /cabs/cab/{id}                      details, rate and times, drivers   POST saves the details
+ *   POST /cabs/cab/{id}/plan                 new rate or times        /plan/{plan}/remove
+ *   POST /cabs/cab/{id}/driver[/{driver}]    add or change a driver   /driver/{driver}/{link|stop|start}
+ *   POST /cabs/cab/{id}/{remove|restore}
+ *   GET  /cabs/users, /cabs/users/new|{id}   people who ride          POST saves, /{id}/delete
+ *   GET  /cabs/invoices, /new, /{id}         bills                    POST /preview, /new, /{id}/{paid|unpaid|cancel}
+ *   POST /cabs/company                       office details printed on the bills
  *
- * Every rule lives in CabService. \DomainException messages are written for the person at the screen.
+ * The driver's phone app is DriverController. Every rule lives in CabService and CabRecord.
+ * \DomainException messages are written for the person at the screen.
  */
 class CabController
 {
     private CabService $svc;
+    private CabRecord $rec;
+
+    private const REASON = [
+        'late'    => 'Filled in after the day had closed.',
+        'early'   => 'Filled in well before the cab was due.',
+        'offday'  => 'The cab ran on a day off.',
+        'holiday' => 'The cab ran on a holiday.',
+        'nostaff' => 'Nobody on the cab list clocked in that day.',
+    ];
+
+    public const STATUS = ['full' => 'Full day', 'half' => 'Half day', 'none' => 'No cab', 'check' => 'To check', 'missing' => 'Not filled in', 'open' => 'Under way',
+        'next' => '', 'off' => 'Day off', 'holiday' => 'Holiday', 'before' => ''];
 
     public function __construct()
     {
         $this->svc = new CabService();
+        $this->rec = $this->svc->record();
     }
 
     private function uid(): int
@@ -78,6 +92,7 @@ class CabController
         if ($ok !== null || $bad !== null) {
             $_SESSION['cab_flash'] = ['ok' => $ok, 'bad' => $bad];
         }
+        unset($_SESSION['cab_waiting']);   // the number in the sidebar is worked out again
         return $response->withHeader('Location', $to)->withStatus(302);
     }
 
@@ -92,70 +107,234 @@ class CabController
         return is_scalar($v) ? (string) $v : '';
     }
 
+    /** Form input with everything as text, except the list of weekdays. */
+    private static function form(Request $request): array
+    {
+        $b = self::body($request);
+        $off = array_map([self::class, 'str'], is_array($b['off_days'] ?? null) ? $b['off_days'] : []);
+        return ['off_days' => $off] + array_map([self::class, 'str'], $b);
+    }
+
     // ── Days ─────────────────────────────────────────────────────────────────
 
-    public function register(Request $request, Response $response): Response
+    public function record(Request $request, Response $response): Response
     {
         if ($r = $this->denied($response)) return $r;
-        [$start, $end] = CabService::month($request->getQueryParams()['month'] ?? '');
-        return $this->view($response, 'register.php', ['tab' => 'days', 'start' => $start, 'end' => $end, 'reg' => $this->svc->register($start, $end),
-            'hasCabs' => (bool) $this->svc->cabs(true), 'hasUsers' => (bool) $this->svc->allUsers()]);
+        unset($_SESSION['cab_waiting']);   // this page shows the waiting days, so the sidebar number must agree with it
+        $q    = $request->getQueryParams();
+        $cabs = $this->svc->cabs();
+        $id   = (int) self::str($q['cab'] ?? 0);
+        $cab  = $cabs[$id] ?? (array_values(array_filter($cabs, fn($c) => $c->active))[0] ?? (array_values($cabs)[0] ?? null));
+        $latest = date('Y-m', strtotime(date('Y-m-01') . ' +2 months'));   // room to plan ahead
+        [$start, $end] = CabService::month($q['month'] ?? '', $latest);
+        $days = $cab ? $this->rec->days($cab, $start, $end) : [];
+        return $this->view($response, 'record.php', ['tab' => 'days', 'cabs' => $cabs, 'cab' => $cab, 'start' => $start, 'end' => $end, 'latest' => $latest,
+            'days' => $days, 'sum' => CabRecord::summary($days), 'cards' => $this->cards($days), 'planned' => $cab && $this->rec->plans((int) $cab->id),
+            'late' => $cab && $cab->active ? $this->lastMonth($cab, $start) : 0]);
     }
 
-    public function day(Request $request, Response $response, array $args): Response
+    /** Days still waiting in the month before the one on screen, so they aren't forgotten. */
+    private function lastMonth(object $cab, string $start): int
     {
-        if ($r = $this->denied($response)) return $r;
-        $day = CabService::date($args['date']);
-        if ($day === null || $day > date('Y-m-d')) {
-            return $this->go($response, '/cabs');
+        if (substr($start, 0, 7) !== date('Y-m')) {
+            return 0;
         }
-        // The strip: ten days with the chosen one in view, never past today
-        $last  = min(date('Y-m-d'), (new \DateTimeImmutable($day))->modify('+4 days')->format('Y-m-d'));
-        $first = (new \DateTimeImmutable($last))->modify('-9 days')->format('Y-m-d');
-        $strip = $this->svc->register($first, $last);
-        return $this->view($response, 'day.php', ['tab' => 'days', 'day' => $day, 'reg' => $this->svc->register($day, $day), 'strip' => $strip]);
+        $from = date('Y-m-01', strtotime($start . ' -1 month'));
+        return count(CabRecord::summary($this->rec->days($cab, $from, CabService::addDays($start, -1)))['need']);
     }
 
-    public function mark(Request $request, Response $response): Response
+    /** Each day in words, for the calendar and its window. */
+    private function cards(array $days): array
     {
-        if (($_SESSION['role'] ?? '') !== User::ROLE_ADMIN) return $this->json($response, ['ok' => false, 'error' => 'Only admins can change this.'], 403);
-        $b = self::body($request);
+        $who = DB::table('users')->whereIn('id', array_filter(array_map(fn($x) => $x['run']->decided_by ?? null, $days)))->pluck('name', 'id')->all();
+        $clock = fn(?int $t): string => $t === null ? '' : date('g:i a', $t);
+        $out = [];
+        foreach ($days as $d => $x) {
+            $r = $x['run'];
+            $leg = function (string $col, string $yes) use ($r): string {
+                $v = $r->{$col} ?? null;
+                if ($v === null) return 'Not filled in';
+                $at = strtotime($r->{$col . '_at'});
+                return ($v === 'yes' ? $yes : "Cab didn't go" . ($r->{$col . '_why'} !== '' ? ', ' . CabRecord::WHY[$r->{$col . '_why'}] : '')) . ', ' . date('g:i a', $at) . (date('Y-m-d', $at) !== $r->day ? ' on ' . date('D j M', $at) : '');
+            };
+            $pick = ($r->pick ?? null) === 'yes';
+            $drop = ($r->dropoff ?? null) === 'yes';
+            $what = $pick && $drop ? 'Pick-up and drop.' : ($pick ? 'Pick-up only.' : ($drop ? 'Drop only.' : "The cab didn't go."));
+            $why  = array_values(array_filter(array_map(fn($k) => $k === 'holiday' && $x['name'] !== '' ? "The cab ran on a holiday ({$x['name']})." : (self::REASON[$k] ?? ''), $x['reasons'])));
+            $answered = $r && ($r->pick !== null || $r->dropoff !== null);
+            $label = self::STATUS[$x['status']];
+            $out[$d] = [
+                'title' => CabService::nice($d, 'l j F'), 'status' => $x['status'],
+                'label' => $x['status'] === 'holiday' && $x['name'] !== '' ? $x['name'] : $label,
+                'small' => $x['status'] === 'next' ? ($x['pickAt'] !== null ? $clock($x['pickAt']) . ', ' . $clock($x['dropAt']) : '')
+                    : ($x['status'] === 'open' ? ($pick ? 'Picked up' : (($r->pick ?? null) === 'no' ? 'No pick-up' : 'Waiting')) : ''),
+                'what' => $what, 'why' => $why, 'oneway' => in_array('oneway', $x['reasons'], true), 'ran' => $pick || $drop,
+                'pick' => $x['pickAt'] === null ? '' : $leg('pick', 'Picked up'), 'drop' => $x['pickAt'] === null ? '' : $leg('dropoff', 'Dropped home'),
+                'answered' => $answered, 'pay' => $r->pay ?? null, 'note' => $r->note ?? '',
+                'by' => $r && $r->pay !== null ? 'Set to "' . self::STATUS[$r->pay] . '" by ' . ($who[$r->decided_by] ?? 'the office') . ' on ' . date('j M', strtotime($r->decided_at)) : '',
+                'lock' => $x['lock'], 'lockId' => $x['lock_id'], 'state' => $x['state'], 'name' => $x['name'],
+                'due' => $x['pickAt'] === null ? '' : 'Pick-up ' . $clock($x['pickAt']) . ', drop ' . $clock($x['dropAt']) . (date('Y-m-d', $x['dropAt']) !== $d ? ' the next day' : ''),
+                'times' => $x['pickAt'] === null ? null : [date('H:i', $x['pickAt']), date('H:i', $x['dropAt']), date('Y-m-d', $x['dropAt']) !== $d ? 1 : 0],
+                'settle' => $x['lock'] === null && $x['state'] !== 'before' && $x['pickOpen'] !== null && time() >= $x['pickOpen'], 'plan' => $x['lock'] === null && $x['state'] !== 'before',
+            ];
+        }
+        return $out;
+    }
+
+    private static function back(array $b, ?string $day): string
+    {
+        return '/cabs?cab=' . (int) ($b['cab'] ?? 0) . '&month=' . substr($day ?? self::str($b['month'] ?? ''), 0, 7);
+    }
+
+    public function setDay(Request $request, Response $response): Response
+    {
+        if ($r = $this->denied($response)) return $r;
+        $b   = self::form($request);
+        $day = CabService::date($b['day'] ?? '');
         try {
-            $this->svc->mark((int) self::str($b['user_id'] ?? 0), $b['day'] ?? '', self::str($b['status'] ?? ''),
-                array_key_exists('note', $b) ? self::str($b['note']) : null, $this->uid());
+            $do = $b['do'] ?? '';
+            $this->rec->setDay((int) ($b['cab'] ?? 0), $day ?? '', $do, $b, $this->uid());
+            $on = CabService::nice($day, 'j F');
+            $ok = ['full' => "{$on}: full day.", 'half' => "{$on}: half day.", 'none' => "{$on}: no cab.", 'undo' => "{$on} is back to what the driver filled in.", 'off' => "{$on} is a day off.",
+                'holiday' => "{$on} is a holiday.", 'normal' => "The cab runs on {$on}.", 'times' => "New times saved for {$on}."][$do];
+            return $this->go($response, self::back($b, $day), $ok);
         } catch (\DomainException $e) {
-            return $this->json($response, ['ok' => false, 'error' => $e->getMessage()], 422);
+            return $this->go($response, self::back($b, $day), null, $e->getMessage());
         }
-        // Send back fresh totals for the month on screen, so the page never does its own sums
-        [$start, $end] = CabService::month(substr(self::str($b['day']), 0, 7));
-        return $this->json($response, ['ok' => true] + $this->totals($start, $end));
     }
 
-    private function totals(string $start, string $end): array
+    public function setDays(Request $request, Response $response): Response
     {
-        $reg  = $this->svc->register($start, $end);
+        if ($r = $this->denied($response)) return $r;
+        $b = self::form($request);
+        try {
+            $n  = $this->rec->setDays((int) ($b['cab'] ?? 0), $b['from'] ?? '', $b['to'] ?? '', $b['do'] ?? '', $b, $this->uid());
+            $ok = $n['done'] === 0 ? 'Nothing needed changing.' : 'Saved for ' . $n['done'] . ($n['done'] === 1 ? ' day.' : ' days.');
+            return $this->go($response, self::back($b, CabService::date($b['from'] ?? '')), $ok . ($n['kept'] ? " {$n['kept']} left as " . ($n['kept'] === 1 ? 'it was.' : 'they were.') : ''));
+        } catch (\DomainException $e) {
+            return $this->go($response, self::back($b, null), null, $e->getMessage());
+        }
+    }
+
+    // ── Cabs, rates and drivers ──────────────────────────────────────────────
+
+    public function cabs(Request $request, Response $response): Response
+    {
+        if ($r = $this->denied($response)) return $r;
         $rows = [];
-        foreach ($reg['rows'] as $id => $r) {
-            $rows[$id] = ['days' => CabService::dayCount($r['days']), 'owner' => CabService::inr($r['owner']), 'staff' => CabService::inr($r['staff'])];
+        foreach ($this->svc->cabs() as $id => $c) {
+            $plans = $this->rec->plans($id);
+            $now   = null;
+            foreach ($plans as $p) if ($p->from_date <= date('Y-m-d')) $now = $p;
+            $rows[$id] = ['cab' => $c, 'plan' => $now ?? ($plans[0] ?? null), 'drivers' => array_filter($this->rec->drivers($id), fn($d) => $d->active)];
         }
-        return ['rows' => $rows, 'came' => $reg['came'], 'sum' => ['days' => CabService::dayCount($reg['sum']['days']),
-            'owner' => CabService::inr($reg['sum']['owner']), 'staff' => CabService::inr($reg['sum']['staff'])]];
+        return $this->view($response, 'cabs.php', ['tab' => 'cabs', 'rows' => $rows]);
     }
 
-    public function markAll(Request $request, Response $response): Response
+    public function cabNew(Request $request, Response $response): Response
     {
         if ($r = $this->denied($response)) return $r;
-        $b    = self::body($request);
-        $day  = CabService::date($b['day'] ?? '');
-        $back = $day !== null ? '/cabs/day/' . $day : '/cabs';
+        return $this->view($response, 'cab_new.php', ['tab' => 'cabs', 'old' => null, 'error' => null]);
+    }
+
+    public function addCab(Request $request, Response $response): Response
+    {
+        if ($r = $this->denied($response)) return $r;
+        $b = self::form($request);
         try {
-            $status = self::str($b['status'] ?? '');
-            $n  = $this->svc->markAll($b['day'] ?? '', $status, !empty($b['overwrite']), $this->uid());
-            $ok = $n['done'] === 0 ? 'Nothing needed changing.'
-                : ($status === 'none' ? "Saved: the cab didn't come" : 'Saved: the cab came both ways') . ' for ' . $n['done'] . ($n['done'] === 1 ? ' person.' : ' people.');
-            return $this->go($response, $back, $ok . ($n['locked'] ? " {$n['locked']} already billed, so left as they were." : ''));
+            $id = $this->svc->addCab($b, $this->uid());
         } catch (\DomainException $e) {
-            return $this->go($response, $back, null, $e->getMessage());
+            return $this->view($response, 'cab_new.php', ['tab' => 'cabs', 'old' => $b, 'error' => $e->getMessage()])->withStatus(422);
+        }
+        return $this->go($response, '/cabs/cab/' . $id . '#drivers', trim($b['driver'] ?? '') !== '' ? 'Cab added. Now send the driver their link.' : 'Cab added. Now add the driver.');
+    }
+
+    public function cab(Request $request, Response $response, array $args): Response
+    {
+        if ($r = $this->denied($response)) return $r;
+        return $this->showCab($response, (int) $args['id'], null, null, null);
+    }
+
+    private function showCab(Response $response, int $id, ?array $old, ?string $error, ?string $part): Response
+    {
+        $cab = $this->svc->cab($id);
+        if (!$cab) return $this->go($response, '/cabs/list', null, 'That cab was not found.');
+        $res = $this->view($response, 'cab.php', ['tab' => 'cabs', 'cab' => $cab, 'plans' => $this->rec->plans($id), 'drivers' => $this->rec->drivers($id), 'old' => $old, 'error' => $error, 'part' => $part]);
+        return $error === null ? $res : $res->withStatus(422);
+    }
+
+    public function saveCab(Request $request, Response $response, array $args): Response
+    {
+        if ($r = $this->denied($response)) return $r;
+        $b = self::form($request);
+        try {
+            $this->svc->saveCab((int) $args['id'], $b, $this->uid());
+            return $this->go($response, '/cabs/cab/' . (int) $args['id'], 'Changes saved.');
+        } catch (\DomainException $e) {
+            return $this->showCab($response, (int) $args['id'], $b, $e->getMessage(), 'details');
+        }
+    }
+
+    public function savePlan(Request $request, Response $response, array $args): Response
+    {
+        if ($r = $this->denied($response)) return $r;
+        $b = self::form($request);
+        try {
+            $from = $this->rec->savePlan((int) $args['id'], $b, $this->uid());
+            return $this->go($response, '/cabs/cab/' . (int) $args['id'], 'Rate and times saved from ' . CabService::nice($from) . ". The driver's app has them too.");
+        } catch (\DomainException $e) {
+            return $this->showCab($response, (int) $args['id'], $b, $e->getMessage(), 'plan');
+        }
+    }
+
+    public function removePlan(Request $request, Response $response, array $args): Response
+    {
+        if ($r = $this->denied($response)) return $r;
+        try {
+            $this->rec->removePlan((int) $args['id'], (int) $args['plan'], $this->uid());
+            return $this->go($response, '/cabs/cab/' . (int) $args['id'], 'Removed. The rate and times before it apply again.');
+        } catch (\DomainException $e) {
+            return $this->go($response, '/cabs/cab/' . (int) $args['id'], null, $e->getMessage());
+        }
+    }
+
+    public function saveDriver(Request $request, Response $response, array $args): Response
+    {
+        if ($r = $this->denied($response)) return $r;
+        $new = !isset($args['driver']);
+        try {
+            $this->rec->saveDriver((int) $args['id'], $new ? null : (int) $args['driver'], self::form($request), $this->uid());
+            return $this->go($response, '/cabs/cab/' . (int) $args['id'] . '#drivers', $new ? 'Driver added. Now send them their link.' : 'Changes saved.');
+        } catch (\DomainException $e) {
+            return $this->go($response, '/cabs/cab/' . (int) $args['id'] . '#drivers', null, $e->getMessage());
+        }
+    }
+
+    public function driverAction(Request $request, Response $response, array $args): Response
+    {
+        if ($r = $this->denied($response)) return $r;
+        try {
+            $this->rec->driverAction((int) $args['id'], (int) $args['driver'], $args['action'], $this->uid());
+            $ok = ['link' => 'New link made. The old one no longer works, so send the new one.', 'stop' => "The driver's link is switched off.", 'start' => "The driver's link works again."][$args['action']];
+            return $this->go($response, '/cabs/cab/' . (int) $args['id'] . '#drivers', $ok);
+        } catch (\DomainException $e) {
+            return $this->go($response, '/cabs/cab/' . (int) $args['id'] . '#drivers', null, $e->getMessage());
+        }
+    }
+
+    public function cabAction(Request $request, Response $response, array $args): Response
+    {
+        if ($r = $this->denied($response)) return $r;
+        $id = (int) $args['id'];
+        try {
+            if ($args['action'] === 'restore') {
+                $this->svc->restoreCab($id, $this->uid());
+                return $this->go($response, '/cabs/cab/' . $id, 'The cab is back in use.');
+            }
+            $how = $this->svc->removeCab($id, $this->uid());
+            return $this->go($response, '/cabs/list', $how === 'deleted' ? 'Cab removed.' : "Cab no longer in use. Its record and bills are kept, and the driver's link has stopped.");
+        } catch (\DomainException $e) {
+            return $this->go($response, '/cabs/cab/' . $id, null, $e->getMessage());
         }
     }
 
@@ -164,8 +343,7 @@ class CabController
     public function users(Request $request, Response $response): Response
     {
         if ($r = $this->denied($response)) return $r;
-        $users = $this->svc->allUsers();
-        return $this->view($response, 'users.php', ['tab' => 'users', 'users' => $users, 'terms' => $this->svc->terms(array_keys($users)), 'cabs' => $this->svc->cabs()]);
+        return $this->view($response, 'users.php', ['tab' => 'users', 'users' => $this->svc->allUsers(), 'cabs' => $this->svc->cabs()]);
     }
 
     public function userForm(Request $request, Response $response, array $args): Response
@@ -180,8 +358,7 @@ class CabController
 
     private function showUserForm(Response $response, ?object $user, ?array $old, ?string $error): Response
     {
-        return $this->view($response, 'user_form.php', ['tab' => 'users', 'user' => $user, 'old' => $old, 'error' => $error,
-            'terms' => $user ? $this->svc->terms([(int) $user->id])[(int) $user->id] : [], 'cabs' => $this->svc->cabs(), 'staff' => $this->svc->staff()]);
+        return $this->view($response, 'user_form.php', ['tab' => 'users', 'user' => $user, 'old' => $old, 'error' => $error, 'cabs' => $this->svc->cabs(), 'staff' => $this->svc->staff()]);
     }
 
     public function saveUser(Request $request, Response $response, array $args): Response
@@ -190,7 +367,7 @@ class CabController
         $id   = isset($args['id']) ? (int) $args['id'] : null;
         $user = $id !== null ? $this->svc->user($id) : null;
         if ($id !== null && !$user) return $this->go($response, '/cabs/users', null, 'That cab user was not found.');
-        $b = array_map([self::class, 'str'], self::body($request));
+        $b = self::form($request);
         try {
             $this->svc->saveUser($id, $b, $this->uid());
         } catch (\DomainException $e) {
@@ -204,53 +381,8 @@ class CabController
     public function deleteUser(Request $request, Response $response, array $args): Response
     {
         if ($r = $this->denied($response)) return $r;
-        try {
-            $this->svc->deleteUser((int) $args['id'], $this->uid());
-            return $this->go($response, '/cabs/users', 'Removed from the cab list.');
-        } catch (\DomainException $e) {
-            return $this->go($response, '/cabs/users/' . (int) $args['id'], null, $e->getMessage());
-        }
-    }
-
-    // ── Cabs ─────────────────────────────────────────────────────────────────
-
-    public function cabForm(Request $request, Response $response, array $args): Response
-    {
-        if ($r = $this->denied($response)) return $r;
-        $id  = isset($args['id']) ? (int) $args['id'] : null;
-        $cab = $id !== null ? $this->svc->cab($id) : null;
-        if ($id !== null && !$cab) return $this->go($response, '/cabs/users', null, 'That cab was not found.');
-        return $this->view($response, 'cab_form.php', ['tab' => 'users', 'cab' => $cab, 'old' => null, 'error' => null]);
-    }
-
-    public function saveCab(Request $request, Response $response, array $args): Response
-    {
-        if ($r = $this->denied($response)) return $r;
-        $id = isset($args['id']) ? (int) $args['id'] : null;
-        $b  = array_map([self::class, 'str'], self::body($request));
-        try {
-            $this->svc->saveCab($id, $b, $this->uid());
-        } catch (\DomainException $e) {
-            return $this->view($response, 'cab_form.php', ['tab' => 'users', 'cab' => $id !== null ? $this->svc->cab($id) : null, 'old' => $b, 'error' => $e->getMessage()])->withStatus(422);
-        }
-        $first = $id === null && !$this->svc->allUsers();
-        return $this->go($response, $first ? '/cabs/users/new' : '/cabs/users', $id === null ? ($first ? 'Cab added. Now add the people who use it.' : 'Cab added.') : 'Changes saved.');
-    }
-
-    public function cabAction(Request $request, Response $response, array $args): Response
-    {
-        if ($r = $this->denied($response)) return $r;
-        $id = (int) $args['id'];
-        try {
-            if ($args['action'] === 'restore') {
-                $this->svc->restoreCab($id, $this->uid());
-                return $this->go($response, '/cabs/users', 'The cab is back in use.');
-            }
-            $how = $this->svc->removeCab($id, $this->uid());
-            return $this->go($response, '/cabs/users', $how === 'deleted' ? 'Cab removed.' : 'Cab no longer in use. Its past bills are kept.');
-        } catch (\DomainException $e) {
-            return $this->go($response, '/cabs/cab/' . $id, null, $e->getMessage());
-        }
+        $this->svc->deleteUser((int) $args['id'], $this->uid());
+        return $this->go($response, '/cabs/users', 'Removed from the cab list.');
     }
 
     // ── Bills ────────────────────────────────────────────────────────────────
@@ -259,17 +391,26 @@ class CabController
     {
         if ($r = $this->denied($response)) return $r;
         $q = $request->getQueryParams();
-        $f = ['kind' => self::str($q['kind'] ?? ''), 'status' => self::str($q['status'] ?? ''), 'month' => self::str($q['month'] ?? '')];
-        return $this->view($response, 'invoices.php', ['tab' => 'invoices', 'list' => $this->svc->invoices($f), 'f' => $f, 'unpaid' => $this->svc->unpaid(), 'company' => $this->svc->company()]);
+        $f = ['cab' => (int) self::str($q['cab'] ?? 0), 'status' => self::str($q['status'] ?? ''), 'month' => self::str($q['month'] ?? '')];
+        return $this->view($response, 'invoices.php', ['tab' => 'invoices', 'list' => $this->svc->invoices($f), 'f' => $f, 'cabs' => $this->svc->cabs(), 'unpaid' => $this->svc->unpaid(), 'company' => $this->svc->company()]);
     }
 
     public function invoiceForm(Request $request, Response $response): Response
     {
         if ($r = $this->denied($response)) return $r;
-        $q = $request->getQueryParams();
+        $q    = $request->getQueryParams();
+        $cabs = $this->svc->cabs();
+        $cab  = $cabs[(int) self::str($q['cab'] ?? 0)] ?? (array_values($cabs)[0] ?? null);
         [$start, $end] = CabService::month($q['month'] ?? '');
-        return $this->view($response, 'invoice_new.php', ['tab' => 'invoices', 'start' => $start, 'end' => min($end, date('Y-m-d')),
-            'cabs' => $this->svc->cabs(), 'users' => $this->svc->allUsers(), 'kind' => ($q['kind'] ?? '') === 'staff' ? 'staff' : 'owner', 'pick' => self::str($q['for'] ?? '')]);
+        // End on the last day that is over, so the form opens with a bill that can be made
+        $last = min($end, date('Y-m-d'));
+        if ($cab) {
+            foreach (array_reverse($this->rec->days($cab, $start, $last), true) as $d => $x) {
+                if (!in_array($x['status'], ['open', 'next'], true)) break;
+                if ($d > $start) $last = CabService::addDays($d, -1);
+            }
+        }
+        return $this->view($response, 'invoice_new.php', ['tab' => 'invoices', 'start' => $start, 'end' => $last, 'cabs' => $cabs, 'pick' => $cab ? (int) $cab->id : 0]);
     }
 
     /** What the form on the page describes, worked out but not saved. */
@@ -278,34 +419,11 @@ class CabController
         if (($_SESSION['role'] ?? '') !== User::ROLE_ADMIN) return $this->json($response, ['ok' => false, 'error' => 'Only admins can see this.'], 403);
         $b = self::body($request);
         try {
-            if (($b['kind'] ?? '') === 'staff' && ($b['for'] ?? '') === 'all') {
-                $all = $this->svc->staffDrafts($b['start'] ?? '', $b['end'] ?? '', $b['notes'] ?? '');
-                return $this->json($response, ['ok' => true, 'all' => true, 'count' => count($all['ready']), 'html' => $this->part('_all_staff.php', $all)]);
-            }
-            $d = $this->svc->draft(self::str($b['kind'] ?? ''), (int) self::str($b['for'] ?? 0), $b['start'] ?? '', $b['end'] ?? '', $b['extras'] ?? [], $b['notes'] ?? '');
+            $d = $this->svc->draft((int) self::str($b['cab'] ?? 0), $b['start'] ?? '', $b['end'] ?? '', $b['extras'] ?? [], $b['notes'] ?? '');
         } catch (\DomainException $e) {
             return $this->json($response, ['ok' => false, 'error' => $e->getMessage()], 422);
         }
-        return $this->json($response, ['ok' => true, 'all' => false, 'gaps' => self::gaps($d), 'total' => $d['total'],
-            'html' => $this->part('_document.php', ['d' => $d, 'no' => null, 'made' => date('Y-m-d'), 'status' => 'draft', 'paid' => null])]);
-    }
-
-    /** "Everyone: 15", "Cynthia Knight: 3, 5": days that still need marking, shared ones said once. */
-    private static function gaps(array $d): array
-    {
-        $people = [];
-        foreach ($d['unmarked'] as $days) {
-            foreach ($days as $x) $people[$x] = ($people[$x] ?? 0) + 1;
-        }
-        $shared = array_keys(array_filter($people, fn($n, $x) => $n > 1 && $n === $d['riding'][$x], ARRAY_FILTER_USE_BOTH));
-        sort($shared);
-        $say = fn(string $who, array $days): string => $who . ': ' . implode(', ', array_map(fn($x) => CabService::nice($x, 'j'), array_slice($days, 0, 10)))
-            . (count($days) > 10 ? ' and ' . (count($days) - 10) . ' more days' : '');
-        $out = $shared ? [$say('Everyone', $shared)] : [];
-        foreach ($d['unmarked'] as $name => $days) {
-            if ($rest = array_values(array_diff($days, $shared))) $out[] = $say((string) $name, $rest);
-        }
-        return count($out) > 8 ? array_merge(array_slice($out, 0, 8), ['and ' . (count($out) - 8) . ' more people']) : $out;
+        return $this->json($response, ['ok' => true, 'total' => $d['total'], 'html' => $this->part('_document.php', ['d' => $d, 'no' => null, 'made' => date('Y-m-d'), 'status' => 'draft', 'paid' => null])]);
     }
 
     private function part(string $__file, array $__data): string
@@ -321,12 +439,7 @@ class CabController
         if (($_SESSION['role'] ?? '') !== User::ROLE_ADMIN) return $this->json($response, ['ok' => false, 'error' => 'Only admins can make bills.'], 403);
         $b = self::body($request);
         try {
-            if (($b['kind'] ?? '') === 'staff' && ($b['for'] ?? '') === 'all') {
-                $n = $this->svc->createStaffInvoices($b['start'] ?? '', $b['end'] ?? '', $b['notes'] ?? '', $this->uid());
-                $_SESSION['cab_flash'] = ['ok' => $n === 1 ? '1 staff invoice saved.' : "{$n} staff invoices saved.", 'bad' => null];
-                return $this->json($response, ['ok' => true, 'to' => '/cabs/invoices?kind=staff&month=' . substr(self::str($b['start']), 0, 7)]);
-            }
-            $id = $this->svc->createInvoice(self::str($b['kind'] ?? ''), (int) self::str($b['for'] ?? 0), $b['start'] ?? '', $b['end'] ?? '', $b['extras'] ?? [], $b['notes'] ?? '', $this->uid());
+            $id = $this->svc->createInvoice((int) self::str($b['cab'] ?? 0), $b['start'] ?? '', $b['end'] ?? '', $b['extras'] ?? [], $b['notes'] ?? '', $this->uid());
             $_SESSION['cab_flash'] = ['ok' => 'Saved. You can print it or download the PDF.', 'bad' => null];
             return $this->json($response, ['ok' => true, 'to' => '/cabs/invoices/' . $id]);
         } catch (\DomainException $e) {
