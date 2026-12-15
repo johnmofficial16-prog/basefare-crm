@@ -273,8 +273,8 @@ final class AishaCrmGuide
             'id'       => 'office_cab',
             'title'    => 'Office Cab: days, driver app and bills',
             'keywords' => 'office cab cabs taxi pick drop pickup driver app link whatsapp rate bill invoice days off holiday staff transport',
-            'roles'    => 'admin only',
-            'text'     => 'Open "Office Cab" in the sidebar. The cab is paid per day for the whole cab. The driver fills in pick-up and drop on a phone app, and "Cab record" shows the month. Days filled on time count straight away. Days that are late, one way only, or on a day off wait under "Needs you" until an admin checks them. Click a day to settle it, or to make it a day off, a holiday or different times; "Set several days" does many at once. "Cabs & drivers" holds each cab\'s rate, times and drivers: "Send on WhatsApp" gives a driver their private link, "New link" replaces it. "Make invoice" builds the cab bill once every day is filled in and checked; then print it, download the PDF and mark it paid. Billed days are locked until that bill is cancelled.',
+            'roles'    => 'manager, admin (on a computer; only admins can use the CRM on a phone)',
+            'text'     => 'Open "Office Cab" in the sidebar. The cab is paid per day for the whole cab. The driver fills in pick-up and drop on a phone app, and "Cab record" shows the month. Days filled on time count straight away. Days that are late, one way only, or on a day off wait under "Needs you" until an admin or manager checks them. Click a day to settle it, or to make it a day off, a holiday or different times; "Set several days" does many at once. "Cabs & drivers" holds each cab\'s rate, times and drivers: "Send on WhatsApp" gives a driver their private link, "New link" replaces it. "Make invoice" builds the cab bill once every day is filled in and checked; then print it, download the PDF and mark it paid. Billed days are locked until that bill is cancelled.',
         ],
         [
             'id'       => 'invoices',

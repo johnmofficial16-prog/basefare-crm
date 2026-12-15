@@ -2,7 +2,6 @@
 
 namespace App\Controllers;
 
-use App\Models\User;
 use App\Services\CabRecord;
 use App\Services\CabService;
 use Illuminate\Database\Capsule\Manager as DB;
@@ -57,10 +56,15 @@ class CabController
         return (int) ($_SESSION['user_id'] ?? 0);
     }
 
-    /** The route already limits this to admins; checked again here so a routing slip can't open it. */
+    private static function allowed(): bool
+    {
+        return in_array($_SESSION['role'] ?? '', CabService::ROLES, true);
+    }
+
+    /** The route already limits this to admins and managers; checked again here so a routing slip can't open it. */
     private function denied(Response $response): ?Response
     {
-        if (($_SESSION['role'] ?? '') !== User::ROLE_ADMIN) {
+        if (!self::allowed()) {
             $response->getBody()->write('403 Forbidden');
             return $response->withStatus(403);
         }
@@ -423,7 +427,7 @@ class CabController
     /** What the form on the page describes, worked out but not saved. */
     public function preview(Request $request, Response $response): Response
     {
-        if (($_SESSION['role'] ?? '') !== User::ROLE_ADMIN) return $this->json($response, ['ok' => false, 'error' => 'Only admins can see this.'], 403);
+        if (!self::allowed()) return $this->json($response, ['ok' => false, 'error' => 'Only admins and managers can see this.'], 403);
         $b = self::body($request);
         try {
             $d = $this->svc->draft((int) self::str($b['cab'] ?? 0), $b['start'] ?? '', $b['end'] ?? '', $b['extras'] ?? [], $b['notes'] ?? '');
@@ -443,7 +447,7 @@ class CabController
 
     public function saveInvoice(Request $request, Response $response): Response
     {
-        if (($_SESSION['role'] ?? '') !== User::ROLE_ADMIN) return $this->json($response, ['ok' => false, 'error' => 'Only admins can make bills.'], 403);
+        if (!self::allowed()) return $this->json($response, ['ok' => false, 'error' => 'Only admins and managers can make bills.'], 403);
         $b = self::body($request);
         try {
             $id = $this->svc->createInvoice((int) self::str($b['cab'] ?? 0), $b['start'] ?? '', $b['end'] ?? '', $b['extras'] ?? [], $b['notes'] ?? '', $this->uid(), $b['seen'] ?? null);

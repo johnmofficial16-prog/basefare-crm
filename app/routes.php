@@ -158,7 +158,7 @@ $app->group('/payroll', function ($group) {
 ->add(new AuthMiddleware([User::ROLE_ADMIN]));
 
 // ==========================================================================
-// Office Cab (admin only): which days the cab ran, the cabs and drivers, and the bills.
+// Office Cab (admins and managers): which days the cab ran, the cabs and drivers, and the bills.
 // ==========================================================================
 $app->group('/cabs', function ($group) {
     $group->get('',                                    [CabController::class, 'record']);
@@ -191,7 +191,7 @@ $app->group('/cabs', function ($group) {
 })
 ->add(new AttendanceGateMiddleware())
 ->add(new IpRestrictionMiddleware())
-->add(new AuthMiddleware([User::ROLE_ADMIN]));
+->add(new AuthMiddleware(\App\Services\CabService::ROLES));
 
 // The cab driver's phone app. Outside the CRM login and the office network on purpose:
 // the private link is the key, and it opens only that driver's own cab days.

@@ -39,7 +39,7 @@ tailwind.config={darkMode:"class",theme:{extend:{colors:{primary:"#163274","prim
 <?php require __DIR__ . '/../layout/sidebar.php'; ?>
 
 <main class="cab-main">
-  <a href="/admin/mobile" class="cab-link cab-menu-link"><span class="material-symbols-outlined" style="font-size:20px">arrow_back</span> CRM home</a>
+  <a href="<?= ($_SESSION['role'] ?? '') === 'admin' ? '/admin/mobile' : '/dashboard' ?>" class="cab-link cab-menu-link"><span class="material-symbols-outlined" style="font-size:20px">arrow_back</span> CRM home</a>
   <div class="cab-head">
     <div>
       <h1 class="font-headline font-extrabold text-primary"><?= $h($title) ?></h1>

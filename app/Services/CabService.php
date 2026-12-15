@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\User;
 use Illuminate\Database\Capsule\Manager as DB;
 
 /**
@@ -10,7 +11,7 @@ use Illuminate\Database\Capsule\Manager as DB;
  *
  * How the money works (John, 15 Dec 2026, second brief):
  *  - The cab is paid PER DAY for the whole cab, not per person.
- *  - Pick-up and drop both done = a full day. Only one of them = an admin decides, half or full.
+ *  - Pick-up and drop both done = a full day. Only one of them = an admin or manager decides, half or full.
  *  - Staff are not charged.
  *  - The rate applies FROM a date (cab_plans), so a new rate never changes days before it.
  *  - A day covered by a bill is locked until that bill is cancelled, and no day is billed twice.
@@ -23,6 +24,9 @@ use Illuminate\Database\Capsule\Manager as DB;
  */
 class CabService
 {
+    /** Who can open Office Cab. The routes, the pages, the sidebar and the alerts all use this list. */
+    public const ROLES = [User::ROLE_ADMIN, User::ROLE_MANAGER];
+
     public const PAID_HOW = ['Cash', 'UPI', 'Bank transfer', 'Cheque'];
 
     private const MAX_RATE   = 100000;

@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Models\Notification;
-use App\Models\User;
 use Illuminate\Database\Capsule\Manager as DB;
 
 /**
@@ -862,7 +861,7 @@ class CabRecord
                 if (in_array($x['status'], ['missing', 'check'], true) && $x['closeAt'] < $now) {
                     $since = $x['status'] === 'check' ? max($x['closeAt'], strtotime($x['run']->updated_at)) : $x['closeAt'];
                     if ($since > $now - 129600 && $this->claim((int) $cab->id, $day, $x['status'])) {
-                        $out['admin'] += $this->tellAdmins($cab, $day, $x['status']);
+                        $out['admin'] += $this->tellOffice($cab, $day, $x['status']);
                     }
                 }
             }
@@ -875,10 +874,10 @@ class CabRecord
         return DB::table('cab_alerts')->insertOrIgnore(['cab_id' => $cabId, 'day' => $day, 'kind' => $kind, 'created_at' => date('Y-m-d H:i:s')]) === 1;
     }
 
-    private function tellAdmins(object $cab, string $day, string $status): int
+    private function tellOffice(object $cab, string $day, string $status): int
     {
         $n = 0;
-        foreach (DB::table('users')->where('role', User::ROLE_ADMIN)->where('status', 'active')->whereNull('deleted_at')->pluck('id') as $id) {
+        foreach (DB::table('users')->whereIn('role', CabService::ROLES)->where('status', 'active')->whereNull('deleted_at')->pluck('id') as $id) {
             Notification::create(['user_id' => $id, 'type' => 'office_cab',
                 'title' => $status === 'missing' ? 'Cab day not filled in' : 'Cab day to check',
                 'body'  => CabService::nice($day, 'l j F') . ', ' . CabService::cabLabel($cab) . ($status === 'missing' ? ". The driver hasn't filled it in." : '. It counts once you check it.'),
