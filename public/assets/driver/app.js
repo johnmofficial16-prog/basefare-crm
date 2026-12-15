@@ -69,6 +69,7 @@
   S = read();
   S.q = S.q || []; S.drove = S.drove || {};
   if (!S.lang || !T[S.lang]) S.lang = T[body.getAttribute('data-lang')] ? body.getAttribute('data-lang') : 'pa';
+  function tick() { return window.performance && performance.now ? performance.now() : Date.now(); }
   var ui = { tab: '', why: null, lang: !S.chosen, flash: null, month: '', gone: false }, offline = false, busyUntil = 0, voices = [];
 
   function now() { return Date.now() + (S.skew || 0); }
@@ -131,12 +132,12 @@
   }
 
   // ── Talking to the server ──────────────────────────────────────────────
-  var sending = false;
+  var sending = false, again = false;
   function take(j) {
     if (!j || !j.days) return false;
     S.data = { days: j.days, months: j.months, today: j.today, name: j.name };
     S.skew = j.now - Date.now();
-    offline = false;
+    offline = false; ui.gone = false;
     keep();
     return true;
   }
@@ -171,8 +172,8 @@
     return step(0);
   }
   function sync() {
-    if (sending || ui.gone) return Promise.resolve();
-    sending = true;
+    if (sending) { again = true; return Promise.resolve(); }   // something new: go once more as soon as this one ends
+    sending = true; again = false;
     var batch = S.q.slice(0, 60), langNew = S.data && S.sentLang !== S.lang, work;
     if (batch.length || langNew) {
       work = ask('/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lang: S.lang, items: batch.map(function (a) { return { day: a.day, leg: a.leg, v: a.v, why: a.why || '', age: age(a) }; }) }) }).then(function (r) {
@@ -183,7 +184,7 @@
     } else {
       work = ask('/data').then(function (r) { return take(r.json); });
     }
-    return work.then(function (ok) { offline = !ok; }, function () { offline = true; }).then(function () { sending = false; keep(); draw(); });
+    return work.then(function (ok) { offline = !ok; }, function () { offline = true; }).then(function () { sending = false; keep(); draw(); if (again) return sync(); });
   }
 
   // ── Voice. Only offered when the phone can speak the chosen language. ──
@@ -296,7 +297,9 @@
   // ── Taps ───────────────────────────────────────────────────────────────
   function put(day, leg, v, why) {
     var a = { day: day, leg: leg, v: v, why: why || '', at: Date.now() };
-    S.q = S.q.filter(function (o) { return !(o.day === day && o.leg === leg); });
+    // The newest answer replaces an unsent one, except that "take it back" is kept: the server has to
+    // see it first, or a correction made just before the day closed would be refused as too late.
+    S.q = S.q.filter(function (o) { return !(o.day === day && o.leg === leg && (v === '' || o.v !== '')); });
     S.q.push(a); keep();
   }
   function answer(v, why) {
@@ -318,9 +321,9 @@
   }
   root.addEventListener('click', function (e) {
     var b = e.target.closest ? e.target.closest('button') : null;
-    if (!b || Date.now() < busyUntil) return;
+    if (!b || tick() < busyUntil) return;
     var a = b.getAttribute('data-a'), v = b.getAttribute('data-b') || '', p = v.split('|');
-    busyUntil = Date.now() + 450;   // a double tap must not answer the next question too
+    busyUntil = tick() + 450;   // a double tap must not answer the next question too
     if (a === 'yes') return answer('yes');
     if (a === 'no') return answer('no', v);
     if (a === 'why') { var k = task(); ui.why = { d: k.x.d, leg: k.leg }; speak(t().why); }

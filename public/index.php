@@ -39,8 +39,13 @@ session_set_cookie_params([
     'samesite' => 'Lax' // Protects against broad cross-site attacks
 ]);
 
-// Start PHP session
-session_start();
+// Start PHP session. The cab driver's phone app has no login and asks for news every minute,
+// so it gets none: no cookie, no session file, and never the session of an admin who opens the link.
+if (str_starts_with((string) ($_SERVER['REQUEST_URI'] ?? ''), '/driver/')) {
+    $_SESSION = [];
+} else {
+    session_start();
+}
 
 // Set application timezone (prevents date() showing wrong day on shared hosts)
 date_default_timezone_set($_ENV['APP_TIMEZONE'] ?? 'Asia/Kolkata');

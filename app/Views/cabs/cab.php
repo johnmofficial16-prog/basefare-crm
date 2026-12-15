@@ -89,7 +89,7 @@ $driverForm = function (?object $d, string $name = '', string $phone = '') use (
       <div<?= $now && $p->id === $now->id ? ' class="on"' : '' ?>>
         <p><b><?= CabService::inr($p->rate) ?> a day</b><span><?= $clock($p->pick_time) ?> pick-up, <?= $clock($p->drop_time) ?> drop <?= $p->drop_next_day ? 'the next day' : 'the same day' ?><?= $off ? '. Off on ' . implode(', ', array_map(fn($i) => CabRecord::WEEK[(int) $i], $off)) : '' ?></span></p>
         <p class="cab-muted"><?= $now && $p->id === $now->id ? 'Now, since ' : ($p->from_date > $today ? 'Starts ' : 'From ') ?><?= CabService::nice($p->from_date, 'j M Y') ?></p>
-        <?php if (count($plans) > 1): ?><form method="post" action="<?= $at ?>/plan/<?= (int) $p->id ?>/remove" data-ask="Remove this rate and these times? The ones before it apply again."><?= $hid ?><button class="cab-link">Remove</button></form><?php endif; ?>
+        <?php if (count($plans) > 1): ?><form method="post" action="<?= $at ?>/plan/<?= (int) $p->id ?>/remove" data-ask="Remove this rate and these times? The days it covers go back to the rate before it."><?= $hid ?><button class="cab-link">Remove</button></form><?php endif; ?>
       </div>
       <?php endforeach; ?>
     </div>

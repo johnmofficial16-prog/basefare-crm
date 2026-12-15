@@ -25,6 +25,9 @@ class CabPush
             return false;
         }
         $host = strtolower($u['host'] ?? '');
+        if (!preg_match('/^[a-z0-9.-]+$/D', $host) || preg_match('/[^\x21-\x7e]/', $endpoint)) {
+            return false;
+        }
         foreach (self::HOSTS as $h) {
             if ($h[0] === '.' ? str_ends_with($host, $h) : $host === $h) {
                 return true;

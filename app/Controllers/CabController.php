@@ -35,6 +35,8 @@ class CabController
 
     private const REASON = [
         'late'    => 'Filled in after the day had closed.',
+        'sent'    => 'It reached us after the day had closed. The phone says it was tapped on time, but a phone\'s clock can be changed.',
+        'back'    => 'The driver took an answer back after the day had closed. Ask what happened.',
         'early'   => 'Filled in well before the cab was due.',
         'offday'  => 'The cab ran on a day off.',
         'holiday' => 'The cab ran on a holiday.',
@@ -130,17 +132,20 @@ class CabController
         $days = $cab ? $this->rec->days($cab, $start, $end) : [];
         return $this->view($response, 'record.php', ['tab' => 'days', 'cabs' => $cabs, 'cab' => $cab, 'start' => $start, 'end' => $end, 'latest' => $latest,
             'days' => $days, 'sum' => CabRecord::summary($days), 'cards' => $this->cards($days), 'planned' => $cab && $this->rec->plans((int) $cab->id),
-            'late' => $cab && $cab->active ? $this->lastMonth($cab, $start) : 0]);
+            'late' => $cab && $cab->active ? $this->earlier($cab, $start) : null]);
     }
 
-    /** Days still waiting in the month before the one on screen, so they aren't forgotten. */
-    private function lastMonth(object $cab, string $start): int
+    /**
+     * Days still waiting in earlier months, so they aren't forgotten when a new month starts.
+     * @return array{n: int, month: string}|null how many, and the month (Y-m) of the first one
+     */
+    private function earlier(object $cab, string $start): ?array
     {
         if (substr($start, 0, 7) !== date('Y-m')) {
-            return 0;
+            return null;
         }
-        $from = date('Y-m-01', strtotime($start . ' -1 month'));
-        return count(CabRecord::summary($this->rec->days($cab, $from, CabService::addDays($start, -1)))['need']);
+        $need = CabRecord::summary($this->rec->days($cab, CabRecord::lookBack(date('Y-m-d')), CabService::addDays($start, -1)))['need'];
+        return $need ? ['n' => count($need), 'month' => substr($need[0], 0, 7)] : null;
     }
 
     /** Each day in words, for the calendar and its window. */
@@ -155,7 +160,7 @@ class CabController
                 $v = $r->{$col} ?? null;
                 if ($v === null) return 'Not filled in';
                 $at = strtotime($r->{$col . '_at'});
-                return ($v === 'yes' ? $yes : "Cab didn't go" . ($r->{$col . '_why'} !== '' ? ', ' . CabRecord::WHY[$r->{$col . '_why'}] : '')) . ', ' . date('g:i a', $at) . (date('Y-m-d', $at) !== $r->day ? ' on ' . date('D j M', $at) : '');
+                return ($v === 'yes' ? $yes : "Cab didn't go" . ($r->{$col . '_why'} !== '' ? ', ' . CabRecord::WHY[$r->{$col . '_why'}] : '')) . ($r->{$col . '_flag'} === 'sent' ? ', the phone says ' : ', ') . date('g:i a', $at) . (date('Y-m-d', $at) !== $r->day ? ' on ' . date('D j M', $at) : '') . ($r->{$col . '_flag'} === 'back' ? ', taken back later' : '');
             };
             $pick = ($r->pick ?? null) === 'yes';
             $drop = ($r->dropoff ?? null) === 'yes';
@@ -164,7 +169,7 @@ class CabController
             $answered = $r && ($r->pick !== null || $r->dropoff !== null);
             $label = self::STATUS[$x['status']];
             $out[$d] = [
-                'title' => CabService::nice($d, 'l j F'), 'status' => $x['status'],
+                'title' => CabService::nice($d, 'l j F'), 'status' => $x['status'], 'mark' => CabRecord::mark($x),
                 'label' => $x['status'] === 'holiday' && $x['name'] !== '' ? $x['name'] : $label,
                 'small' => $x['status'] === 'next' ? ($x['pickAt'] !== null ? $clock($x['pickAt']) . ', ' . $clock($x['dropAt']) : '')
                     : ($x['status'] === 'open' ? ($pick ? 'Picked up' : (($r->pick ?? null) === 'no' ? 'No pick-up' : 'Waiting')) : ''),
@@ -328,8 +333,8 @@ class CabController
         $id = (int) $args['id'];
         try {
             if ($args['action'] === 'restore') {
-                $this->svc->restoreCab($id, $this->uid());
-                return $this->go($response, '/cabs/cab/' . $id, 'The cab is back in use.');
+                $off = $this->svc->restoreCab($id, $this->uid());
+                return $this->go($response, '/cabs/cab/' . $id, 'The cab is back in use.' . ($off ? ' The ' . ($off === 1 ? 'empty day' : $off . ' empty days') . ' while it was away ' . ($off === 1 ? 'is' : 'are') . ' marked as days off.' : ''));
             }
             $how = $this->svc->removeCab($id, $this->uid());
             return $this->go($response, '/cabs/list', $how === 'deleted' ? 'Cab removed.' : "Cab no longer in use. Its record and bills are kept, and the driver's link has stopped.");
@@ -402,9 +407,11 @@ class CabController
         $cabs = $this->svc->cabs();
         $cab  = $cabs[(int) self::str($q['cab'] ?? 0)] ?? (array_values($cabs)[0] ?? null);
         [$start, $end] = CabService::month($q['month'] ?? '');
-        // End on the last day that is over, so the form opens with a bill that can be made
+        // Open with a bill that can be made: from the first rate, to the last day that is over
         $last = min($end, date('Y-m-d'));
         if ($cab) {
+            $first = $this->rec->plans((int) $cab->id)[0]->from_date ?? $start;
+            if ($first > $start && $first <= $last) $start = $first;
             foreach (array_reverse($this->rec->days($cab, $start, $last), true) as $d => $x) {
                 if (!in_array($x['status'], ['open', 'next'], true)) break;
                 if ($d > $start) $last = CabService::addDays($d, -1);
@@ -439,7 +446,7 @@ class CabController
         if (($_SESSION['role'] ?? '') !== User::ROLE_ADMIN) return $this->json($response, ['ok' => false, 'error' => 'Only admins can make bills.'], 403);
         $b = self::body($request);
         try {
-            $id = $this->svc->createInvoice((int) self::str($b['cab'] ?? 0), $b['start'] ?? '', $b['end'] ?? '', $b['extras'] ?? [], $b['notes'] ?? '', $this->uid());
+            $id = $this->svc->createInvoice((int) self::str($b['cab'] ?? 0), $b['start'] ?? '', $b['end'] ?? '', $b['extras'] ?? [], $b['notes'] ?? '', $this->uid(), $b['seen'] ?? null);
             $_SESSION['cab_flash'] = ['ok' => 'Saved. You can print it or download the PDF.', 'bad' => null];
             return $this->json($response, ['ok' => true, 'to' => '/cabs/invoices/' . $id]);
         } catch (\DomainException $e) {

@@ -54,6 +54,9 @@ class CabService
     public static function date(mixed $value): ?string
     {
         $value = is_string($value) ? trim($value) : '';
+        if (!preg_match('/^20\d\d-\d\d-\d\d$/D', $value)) {
+            return null;
+        }
         $d = \DateTimeImmutable::createFromFormat('!Y-m-d', $value);
         return $d && $d->format('Y-m-d') === $value ? $value : null;
     }
@@ -62,7 +65,7 @@ class CabService
     public static function month(mixed $value, ?string $latest = null): array
     {
         $latest ??= date('Y-m');
-        $value = is_string($value) && preg_match('/^20\d\d-(0[1-9]|1[0-2])$/', $value) ? $value : date('Y-m');
+        $value = is_string($value) && preg_match('/^20\d\d-(0[1-9]|1[0-2])$/D', $value) ? $value : date('Y-m');
         $first = new \DateTimeImmutable(min($value, $latest) . '-01');
         return [$first->format('Y-m-d'), $first->format('Y-m-t')];
     }
@@ -175,9 +178,9 @@ class CabService
      * Keeps a day from being changed while the bill that includes it is being saved,
      * and two clicks from making two bills.
      */
-    public function exclusive(callable $work): mixed
+    public function exclusive(callable $work, int $wait = 10): mixed
     {
-        $got = DB::selectOne("SELECT GET_LOCK(CONCAT(LEFT(DATABASE(), 40), '.office_cab'), 10) AS ok");
+        $got = DB::selectOne("SELECT GET_LOCK(CONCAT(LEFT(DATABASE(), 40), '.office_cab'), ?) AS ok", [$wait]);
         if ((int) ($got->ok ?? 0) !== 1) {
             throw new \DomainException('Someone else is saving cab records right now. Please try again.');
         }
@@ -255,10 +258,12 @@ class CabService
     {
         $row = self::cabRow($in);
         $this->exclusive(function () use ($id, $row, $by) {
-            if (!$this->cab($id)) {
+            $was = $this->cab($id);
+            if (!$was) {
                 throw new \DomainException('That cab was not found.');
             }
-            DB::table('cabs')->where('id', $id)->update($row + ['updated_at' => date('Y-m-d H:i:s')]);
+            // While a cab is out of use, updated_at says since when (see restoreCab)
+            DB::table('cabs')->where('id', $id)->update($row + ($was->active ? ['updated_at' => date('Y-m-d H:i:s')] : []));
             $this->log($by, 'cab_updated', 'cabs', $id, $row);
         });
     }
@@ -287,11 +292,20 @@ class CabService
         });
     }
 
-    public function restoreCab(int $id, int $by): void
+    /** @return int how many empty days while it was away became days off */
+    public function restoreCab(int $id, int $by): int
     {
-        if (DB::table('cabs')->where('id', $id)->update(['active' => 1, 'updated_at' => date('Y-m-d H:i:s')])) {
-            $this->log($by, 'cab_restored', 'cabs', $id, []);
-        }
+        return $this->exclusive(function () use ($id, $by) {
+            $cab = $this->cab($id);
+            if (!$cab || $cab->active) {
+                return 0;
+            }
+            // Removed by mistake and back within a day or so: the cab may well have run, so nothing is written off
+            $off = strtotime($cab->updated_at) > time() - 129600 ? 0 : $this->record()->restAway($cab, $cab->updated_at, $by);
+            DB::table('cabs')->where('id', $id)->update(['active' => 1, 'updated_at' => date('Y-m-d H:i:s')]);
+            $this->log($by, 'cab_restored', 'cabs', $id, ['days_off' => $off]);
+            return $off;
+        });
     }
 
     // =========================================================================
@@ -447,7 +461,7 @@ class CabService
     {
         return DB::table('cab_invoices')->where('kind', 'owner')->where('cab_id', $cabId)->where('status', '!=', 'cancelled')
             ->where('period_start', '<=', $end)->where('period_end', '>=', $start)
-            ->orderByDesc('period_end')->get(['id', 'invoice_no', 'party_name', 'period_start', 'period_end'])->all();
+            ->orderByDesc('period_end')->get(['id', 'invoice_no', 'party_name', 'period_start', 'period_end', 'data'])->all();
     }
 
     /**
@@ -467,10 +481,16 @@ class CabService
                 . " on {$hit->invoice_no}. Choose days after that, or cancel that bill first.");
         }
         $days = $this->record()->days($cab, $start, $end);
-        $by   = ['missing' => [], 'check' => [], 'open' => [], 'next' => []];
+        if ($days[$start]['state'] === 'before') {
+            $first = $this->record()->plans($cabId)[0]->from_date ?? null;
+            throw new \DomainException($first === null ? 'Set the rate and times for this cab first.' : "This cab's first rate starts on " . self::nice($first) . '. Start the bill from that day.');
+        }
+        $by = ['missing' => [], 'check' => [], 'open' => [], 'next' => []];
         foreach ($days as $d => $x) {
-            if (isset($by[$x['status']])) {
-                $by[$x['status']][] = $d;
+            // A day is over once its drop time has passed, also when the driver answered a little early
+            $status = $x['share'] > 0 && $x['dropAt'] > time() && ($x['run']->pay ?? null) === null ? 'open' : $x['status'];
+            if (isset($by[$status])) {
+                $by[$status][] = $d;
             }
         }
         if ($by['missing']) {
@@ -516,10 +536,14 @@ class CabService
         return mb_substr(trim((string) preg_replace("/\n{3,}/", "\n\n", $value)), 0, 600);
     }
 
-    public function createInvoice(int $cabId, mixed $start, mixed $end, mixed $extras, mixed $notes, int $by): int
+    /** @param mixed $seen the total on the admin's screen; a bill that has changed since then is not saved behind their back */
+    public function createInvoice(int $cabId, mixed $start, mixed $end, mixed $extras, mixed $notes, int $by, mixed $seen = null): int
     {
-        return $this->exclusive(function () use ($cabId, $start, $end, $extras, $notes, $by) {
+        return $this->exclusive(function () use ($cabId, $start, $end, $extras, $notes, $by, $seen) {
             $draft = $this->draft($cabId, $start, $end, $extras, $notes);
+            if (is_numeric($seen) && abs((float) $seen - $draft['total']) > 0.004) {
+                throw new \DomainException('The cab record changed while you were looking, so the total is now ' . self::inr($draft['total']) . '. Check the bill again, then save.');
+            }
             if ($draft['days'] <= 0) {
                 throw new \DomainException("The cab didn't run on any of those days, so there is nothing to bill.");
             }

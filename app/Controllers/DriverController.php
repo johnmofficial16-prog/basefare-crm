@@ -56,8 +56,8 @@ class DriverController
         if (!$driver) {
             return $this->page($response, 'gone.php')->withStatus(404);
         }
-        $this->rec->seen($driver);
-        return $this->page($response, 'app.php', ['token' => $args['token'], 'driver' => $driver, 'data' => $this->rec->forDriver($driver), 'pushKey' => CabPush::publicKey()]);
+        // Not counted as "opened" here: WhatsApp and others fetch a link just to show a preview. /data is only asked by the app itself.
+        return $this->page($response, 'app.php', ['token' => $args['token'], 'driver' => $driver, 'pushKey' => CabPush::publicKey()]);
     }
 
     public function manifest(Request $request, Response $response, array $args): Response
@@ -110,6 +110,9 @@ class DriverController
             } catch (\DomainException $e) {
                 // Known refusals are final (the phone drops the answer). "Someone else is saving" is not: try again later.
                 $done[$i] = in_array($e->getMessage(), ['bad_request', 'not_asked', 'too_soon'], true) ? $e->getMessage() : 'again';
+            }
+            if ($done[$i] === 'again') {
+                break;   // busy, or over the limit: don't hold the server up for the rest, the phone will try again
             }
         }
         $this->rec->setLang($driver, $b['lang'] ?? null);

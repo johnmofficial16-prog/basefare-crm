@@ -26,7 +26,7 @@ self.addEventListener('fetch', (e) => {
       const give = (r) => { if (!done && r) { done = true; resolve(r); } };
       const kept = () => caches.match(req, { ignoreSearch: true });
       const slow = setTimeout(() => kept().then(give), 4000);
-      fetch(req).then((r) => { clearTimeout(slow); if (r.status < 500) { save(req, r); give(r); } else kept().then((k) => give(k || r)); },
+      fetch(req).then((r) => { clearTimeout(slow); if (r.ok || r.status === 404) { save(req, r); give(r); } else kept().then((k) => give(k || r)); },   // a firewall or server error page: show the kept app instead
         () => { clearTimeout(slow); kept().then((k) => give(k || Response.error())); });
     }));
     return;

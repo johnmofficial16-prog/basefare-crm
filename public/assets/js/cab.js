@@ -93,7 +93,7 @@
       var b = e.target.closest('button[data-day]'), c = b && cards[b.getAttribute('data-day')];
       if (!c) return;
       form.reset();
-      form.elements.day.value = b.getAttribute('data-day');
+      form.elements.day.value = b.getAttribute('data-day'); form.elements.seen.value = c.mark;
       x('title').textContent = c.title;
       x('due').textContent = c.state === 'off' ? 'Day off' : c.state === 'holiday' ? (c.name || 'Holiday') : c.due;
       x('facts').hidden = !(c.settle || c.answered || c.pay);
@@ -145,21 +145,21 @@
   // ── Make a bill ────────────────────────────────────────────────────────
   var mk = $('#cab-make');
   if (mk) {
-    var paper = $('#m-paper'), err = $('#m-error'), saveBtn = $('#m-save'), extras = $('#m-extras'), seq = 0, timer, saving = false;
+    var paper = $('#m-paper'), err = $('#m-error'), saveBtn = $('#m-save'), extras = $('#m-extras'), seq = 0, timer, saving = false, seen = null;
     var data = function () {
       return { cab: $('#m-cab').value, start: $('#m-start').value, end: $('#m-end').value, notes: $('#m-notes').value,
         extras: $$('.cab-extra', extras).map(function (x) { return { label: $('[data-x="label"]', x).value, amount: $('[data-x="amount"]', x).value }; }) };
     };
     var say = function (box, text) { box.hidden = !text; box.lastElementChild.textContent = text || ''; };
-    var refresh = function () {
+    var refresh = function (why) {
       var mine = ++seq;
       saveBtn.disabled = true;
       paper.classList.add('busy');
       post('/cabs/invoices/preview', data()).then(function (j) {
         if (mine !== seq) return;
-        say(err, '');
+        say(err, typeof why === 'string' ? why : '');
         paper.innerHTML = j.html;
-        saveBtn.disabled = saving || !(j.total > 0);
+        seen = j.total; saveBtn.disabled = saving || !(j.total > 0);
         paper.classList.remove('busy');
       }).catch(function (e) {
         if (mine !== seq) return;
@@ -191,9 +191,10 @@
       if (saving || saveBtn.disabled) return;
       saving = true; saveBtn.disabled = true;
       var text = saveBtn.textContent; saveBtn.textContent = 'Saving…';
-      post('/cabs/invoices/new', data()).then(function (j) { location.href = j.to; }, function (x) {
+      var bill = data(); bill.seen = seen;
+      post('/cabs/invoices/new', bill).then(function (j) { location.href = j.to; }, function (x) {
         saving = false; saveBtn.textContent = text; saveBtn.disabled = false;
-        say(err, x.message); err.scrollIntoView({ block: 'center' });
+        refresh(x.message); err.scrollIntoView({ block: 'center' });
       });
     });
     window.addEventListener('pageshow', function (e) { if (e.persisted) { saving = false; refresh(); } });

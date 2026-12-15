@@ -10,7 +10,7 @@
  * @var array       $sum      CabRecord::summary()
  * @var array       $cards    the same days in words (CabController::cards)
  * @var bool        $planned  the cab has a rate and times
- * @var int         $late     days still waiting in last month
+ * @var array|null  $late     days still waiting in earlier months: n, month
  */
 use App\Services\CabService;
 
@@ -59,7 +59,7 @@ $live = array_filter($cabs, fn($c) => $c->active);
   </div>
 
   <?php if ($late): ?>
-  <div class="cab-msg note"><span class="material-symbols-outlined">schedule</span><span><?= $late === 1 ? '1 day in ' : "{$late} days in " ?><?= $h(date('F', strtotime($start . ' -1 month'))) ?> still <?= $late === 1 ? 'needs' : 'need' ?> you. <a class="cab-link" href="<?= $link($shift(-1)) ?>">Open that month</a></span></div>
+  <div class="cab-msg note"><span class="material-symbols-outlined">schedule</span><span><?= $late['n'] === 1 ? '1 earlier day still needs' : $late['n'] . ' earlier days still need' ?> you. <a class="cab-link" href="<?= $link($late['month']) ?>">Open <?= $h(CabService::nice($late['month'] . '-01', 'F')) ?></a></span></div>
   <?php endif; ?>
 
   <div class="cab-stats">
@@ -73,7 +73,7 @@ $live = array_filter($cabs, fn($c) => $c->active);
       // A long run of empty days would push the calendar off the screen: say it once instead
       $empty  = array_values(array_filter($sum['need'], fn($d) => $cards[$d]['status'] === 'missing'));
       $fold   = count($empty) > 3;
-      $hidden = fn(string $d): string => '<input type="hidden" name="csrf_token" value="' . $h($csrf) . '"><input type="hidden" name="cab" value="' . (int) $cab->id . '"><input type="hidden" name="day" value="' . $d . '">'; ?>
+      $hidden = fn(string $d): string => '<input type="hidden" name="csrf_token" value="' . $h($csrf) . '"><input type="hidden" name="cab" value="' . (int) $cab->id . '"><input type="hidden" name="day" value="' . $d . '"><input type="hidden" name="seen" value="' . $cards[$d]['mark'] . '">'; ?>
   <section class="cab-card cab-need" aria-labelledby="need-h">
     <h2 id="need-h">Needs you</h2>
     <?php if ($fold): ?>
@@ -113,7 +113,7 @@ $live = array_filter($cabs, fn($c) => $c->active);
   <p class="cab-muted mt-4" style="font-size:14px">Click a day to change it. A cab day is the pick-up and the drop after it, so a drop the next morning belongs to the day before.</p>
 
   <dialog class="cab-dialog wide" id="cab-day"><form method="post" action="/cabs/day" class="cab-form">
-    <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>"><input type="hidden" name="cab" value="<?= (int) $cab->id ?>"><input type="hidden" name="day">
+    <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>"><input type="hidden" name="cab" value="<?= (int) $cab->id ?>"><input type="hidden" name="day"><input type="hidden" name="seen">
     <div><div class="cab-dh"><h2 data-x="title"></h2><button type="button" class="cab-btn icon" data-close aria-label="Close"><span class="material-symbols-outlined">close</span></button></div><p class="cab-muted" data-x="due"></p></div>
     <dl class="cab-facts" data-x="facts"><div><dt>Pick-up</dt><dd data-x="pick"></dd></div><div><dt>Drop</dt><dd data-x="drop"></dd></div></dl>
     <p class="cab-why" data-x="why"></p>
@@ -143,7 +143,7 @@ $live = array_filter($cabs, fn($c) => $c->active);
     <div class="cab-two"><div class="cab-f"><label for="s-from">First day</label><input type="date" id="s-from" name="from" class="cab-in" value="<?= $month === date('Y-m') ? $today : $start ?>" required></div>
       <div class="cab-f"><label for="s-to">Last day</label><input type="date" id="s-to" name="to" class="cab-in" value="<?= $month === date('Y-m') ? $today : $end ?>" required></div></div>
     <div class="cab-f"><label for="s-do">What to do</label><select id="s-do" name="do" class="cab-in">
-      <option value="off">Days off</option><option value="holiday">Holiday</option><option value="normal">The cab runs as usual</option><option value="times">Different times</option>
+      <option value="off">Days off</option><option value="holiday">Holiday</option><option value="times">Different times</option><option value="normal">Back to the usual plan</option>
       <option value="full">Fill in: full days (past days only)</option><option value="none">Fill in: no cab (past days only)</option></select></div>
     <div class="cab-f" data-when="holiday" hidden><label for="s-name">Name of the holiday</label><input id="s-name" name="name" class="cab-in" maxlength="80" placeholder="Diwali"></div>
     <div class="cab-more three" data-when="times" hidden>

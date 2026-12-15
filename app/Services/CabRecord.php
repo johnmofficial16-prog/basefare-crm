@@ -23,6 +23,8 @@ use Illuminate\Database\Capsule\Manager as DB;
  * What a day counts for (status):
  *   full     both ways, filled on time           → counts straight away
  *   check    one way only, late, early, on a day off, or no cab user clocked in → an admin decides
+ *            Also anything that ARRIVES after the day closed, whatever time the phone gives for the
+ *            tap: a phone's clock can be changed, so it is shown to the admin but never trusted for pay.
  *   missing  the window closed with an answer missing
  *   none     the driver said the cab didn't go
  *   open / next   still running / not started yet
@@ -34,6 +36,8 @@ class CabRecord
     private const OPEN_BEFORE = 7200;
     private const CLOSE_AFTER = 21600;
     private const REMIND_AFTER = 2700;
+    private const MAX_PER_HOUR = 60;     // answers one driver can change in an hour
+    private const FORCED       = 'runs'; // cab_calendar.name of a day an admin said runs although it would be off
 
     public const SHARE = ['full' => 1.0, 'half' => 0.5, 'none' => 0.0];
     public const LANGS = ['pa' => 'Punjabi', 'hi' => 'Hindi', 'en' => 'English'];
@@ -120,7 +124,7 @@ class CabRecord
             if (!$this->svc->cab($cabId)) {
                 throw new \DomainException('That cab was not found.');
             }
-            $this->refuseBilled($cabId, $row['from_date']);
+            $this->refuseBilled($cabId, $row['from_date'], $this->until($cabId, $row['from_date']));
             DB::table('cab_plans')->updateOrInsert(['cab_id' => $cabId, 'from_date' => $row['from_date']],
                 $row + ['created_by' => $by ?: null, 'created_at' => date('Y-m-d H:i:s')]);
             $this->svc->log($by, 'cab_plan_saved', 'cabs', $cabId, $row);
@@ -138,15 +142,27 @@ class CabRecord
             if (DB::table('cab_plans')->where('cab_id', $cabId)->count() < 2) {
                 throw new \DomainException('A cab needs a rate and times. Change them instead.');
             }
-            $this->refuseBilled($cabId, $plan->from_date);
+            $until = $this->until($cabId, $plan->from_date);
+            $this->refuseBilled($cabId, $plan->from_date, $until);
+            $first = !DB::table('cab_plans')->where('cab_id', $cabId)->where('from_date', '<', $plan->from_date)->exists();
+            if ($first && DB::table('cab_runs')->where('cab_id', $cabId)->where('day', '<=', $until)->exists()) {
+                throw new \DomainException('This is the first rate, and days have already been filled in under it. Without it they would be worth nothing. To change it, save a new rate from ' . CabService::nice($plan->from_date) . ' instead.');
+            }
             DB::table('cab_plans')->where('id', $planId)->delete();
             $this->svc->log($by, 'cab_plan_removed', 'cabs', $cabId, ['from_date' => $plan->from_date, 'rate' => $plan->rate]);
         });
     }
 
-    private function refuseBilled(int $cabId, string $from): void
+    /** Last day a rate starting on $from applies to: the day before the next one. */
+    private function until(int $cabId, string $from): string
     {
-        if ($l = $this->svc->locks($cabId, $from, '2099-12-31')[0] ?? null) {
+        $next = DB::table('cab_plans')->where('cab_id', $cabId)->where('from_date', '>', $from)->min('from_date');
+        return $next === null ? '2098-12-31' : CabService::addDays($next, -1);
+    }
+
+    private function refuseBilled(int $cabId, string $from, string $until): void
+    {
+        if ($l = $this->svc->locks($cabId, $from, $until)[0] ?? null) {
             throw new \DomainException('Days up to ' . CabService::nice($l->period_end) . " are already billed on {$l->invoice_no}. Start from a later date, or cancel that bill first.");
         }
     }
@@ -178,7 +194,10 @@ class CabRecord
         $pick  = strtotime("{$day} {$times->pick_time}");
         $drop  = strtotime(((int) $times->drop_next_day ? CabService::addDays($day, 1) : $day) . ' ' . $times->drop_time);
         $usual = in_array((string) (int) (new \DateTimeImmutable($day))->format('w'), explode(',', $plan->off_days), true);
-        [$state, $name] = $own ? [$own->kind, $own->name] : ($holiday !== null ? ['holiday', $holiday] : [$usual ? 'off' : 'run', '']);
+        // A row that only changes the times follows the plan and the holiday list for everything else,
+        // so a holiday announced later still counts. A row without times, or marked FORCED, means "it runs".
+        $says = $own && ($own->kind !== 'run' || $own->pick_time === null || $own->name === self::FORCED);
+        [$state, $name] = $says ? [$own->kind, $own->kind === 'run' ? '' : $own->name] : ($holiday !== null ? ['holiday', $holiday] : [$usual ? 'off' : 'run', '']);
         return ['state' => $state, 'name' => $name, 'rate' => round((float) $plan->rate, 2), 'pickAt' => $pick, 'dropAt' => $drop,
             'pickOpen' => $pick - self::OPEN_BEFORE, 'dropOpen' => max($pick, $drop - self::OPEN_BEFORE), 'own' => (bool) $own, 'ownTimes' => $times === $own];
     }
@@ -197,6 +216,11 @@ class CabRecord
         $hol   = $this->holidays($start, $after);
         $runs  = DB::table('cab_runs')->where('cab_id', $id)->whereBetween('day', [$start, $end])->get()->keyBy('day')->all();
         $locks = $this->svc->locks($id, $start, $end);
+        $bills = [];   // bill id => day => status, for bills made per day
+        foreach ($locks as $l) {
+            $data = json_decode((string) $l->data, true);
+            $bills[(int) $l->id] = ($data['v'] ?? 1) >= 2 && is_array($data['grid'] ?? null) ? $data['grid'] : [];
+        }
         $all   = [];
         foreach (CabService::dates($start, $after) as $d) {
             $all[$d] = self::expect($plans, $own[$d] ?? null, $hol[$d] ?? null, $d);
@@ -218,6 +242,11 @@ class CabRecord
                 }
             }
             [$x['status'], $x['reasons']] = self::judge($x, $now);
+            if ($x['lock'] !== null) {
+                // Settled by the bill: a holiday added or removed later must not reopen it
+                $x['status']  = $bills[$x['lock_id']][$d] ?? (in_array($x['status'], ['check', 'missing', 'open', 'next'], true) ? 'before' : $x['status']);
+                $x['reasons'] = [];
+            }
             $out[$d] = $x;
         }
         $this->checkAgainstAttendance($id, $out, $now);
@@ -244,7 +273,10 @@ class CabRecord
             if ($x['closeAt'] !== null && $now < $x['closeAt']) {
                 return [$pick === null && $drop === null && $now < $x['pickOpen'] ? 'next' : 'open', []];
             }
-            return ['missing', []];
+            if ($x['state'] === 'run') {
+                return ['missing', []];
+            }
+            // A day off that was only started: not "missed", but an admin should see it
         }
         $flags = [$r->pick_flag, $r->dropoff_flag];
         $why   = [];
@@ -253,6 +285,12 @@ class CabRecord
         }
         if (in_array('late', $flags, true)) {
             $why[] = 'late';
+        }
+        if (in_array('sent', $flags, true)) {
+            $why[] = 'sent';
+        }
+        if (in_array('back', $flags, true)) {
+            $why[] = 'back';
         }
         if ($ran && in_array('early', $flags, true)) {
             $why[] = 'early';
@@ -269,7 +307,7 @@ class CabRecord
      */
     private function checkAgainstAttendance(int $cabId, array &$days, int $now): void
     {
-        $look = array_filter($days, fn($x) => $x['status'] === 'full' && $x['run']->pay === null && $x['closeAt'] < $now && $x['lock'] === null);
+        $look = array_filter($days, fn($x) => $x['status'] === 'full' && $x['run']->pay === null && $x['dropAt'] <= $now && $x['lock'] === null);
         if (!$look) {
             return;
         }
@@ -314,11 +352,24 @@ class CabRecord
         return $s;
     }
 
-    /** Days waiting for an admin, over this month and last, all cabs. For the number in the sidebar. */
+    /** How far back unfinished days are still chased: three full months before this one. */
+    public static function lookBack(string $today): string
+    {
+        return date('Y-m-01', strtotime(substr($today, 0, 7) . '-01 -3 months'));
+    }
+
+    /** A short mark of how a day stands, so a click on an old page can be told apart from a fresh one. */
+    public static function mark(array $x): string
+    {
+        $r = $x['run'];
+        return substr(md5(json_encode([$x['state'], $x['lock'], $r->pick ?? null, $r->pick_flag ?? '', $r->dropoff ?? null, $r->dropoff_flag ?? '', $r->pay ?? null, $r->note ?? ''])), 0, 10);
+    }
+
+    /** Days waiting for an admin, all cabs. For the number in the sidebar. */
     public function waiting(): int
     {
         $n = 0;
-        $from = date('Y-m-01', strtotime('first day of last month'));
+        $from = self::lookBack(date('Y-m-d'));
         foreach ($this->svc->cabs(true) as $cab) {
             $n += count(self::summary($this->days($cab, $from, date('Y-m-d')))['need']);
         }
@@ -373,6 +424,9 @@ class CabRecord
                 throw new \DomainException('That cab was not found.');
             }
             $x = $this->open($cab, $day);
+            if (($in['seen'] ?? '') !== '' && $in['seen'] !== self::mark($x)) {
+                throw new \DomainException(CabService::nice($day, 'j F') . ' has changed since you opened the page, so nothing was saved. Look at it again.');
+            }
             $this->apply($cabId, $day, $x, $do, $in, $by, false);
             $this->svc->log($by, 'cab_day_set', 'cabs', $cabId, ['day' => $day, 'to' => $do, 'was' => $x['status']] + array_filter(['note' => CabService::text($in['note'] ?? '', 200)]));
         });
@@ -407,7 +461,7 @@ class CabRecord
             foreach ($this->days($cab, $from, $to) as $d => $x) {
                 $blank   = $x['run'] === null || ($x['run']->pay === null && $x['run']->pick === null && $x['run']->dropoff === null);
                 $fills   = isset(self::SHARE[$do]);
-                $skip    = $x['lock'] !== null || $x['state'] === 'before' || ($fills ? !$blank || $x['state'] !== 'run' || time() < $x['pickOpen'] : !$blank && in_array($x['status'], ['full', 'half'], true));
+                $skip    = $x['lock'] !== null || $x['state'] === 'before' || ($do === 'times' && $x['state'] !== 'run') || ($fills ? !$blank || $x['state'] !== 'run' || time() < $x['pickOpen'] : !$blank && in_array($x['status'], ['full', 'half'], true));
                 if ($skip) {
                     $kept++;
                     continue;
@@ -437,25 +491,30 @@ class CabRecord
             $this->forget($at, $x['run']);
             return;
         }
-        $plan = ['kind' => 'run', 'name' => '', 'pick_time' => null, 'drop_time' => null, 'drop_next_day' => null];
+        $plan  = ['kind' => 'run', 'name' => '', 'pick_time' => null, 'drop_time' => null, 'drop_next_day' => null];
+        $usual = fn(): string => $this->days($this->svc->cab($cabId), $day, $day)[$day]['state'];   // once this day's own row is gone
         if ($do === 'times') {
             $plan = self::times($in) + $plan;
         } elseif ($do === 'off' || $do === 'holiday') {
             $plan['kind'] = $do;
             $plan['name'] = $do === 'holiday' ? CabService::text($in['name'] ?? '', 80) : '';
-            if (!$bulk) {
-                $this->forget($at, $x['run']);   // the day is judged again as a day off
+            // The day is judged again as a day off. In a range, not over an answer of yes: the office may have
+            // said "no cab" to it, and undoing the range later would bring the driver's yes back as a paid day.
+            if (!$bulk || !in_array('yes', [$x['run']->pick ?? null, $x['run']->dropoff ?? null], true)) {
+                $this->forget($at, $x['run']);
             }
         } elseif ($do !== 'normal') {
             throw new \DomainException('Choose what to do with that day.');
         }
         DB::table('cab_calendar')->where($at)->delete();
         if ($do === 'normal') {
-            // Back to the plan. If the plan itself says "off", running it needs to be written down.
-            $cab = $this->svc->cab($cabId);
-            if ($this->days($cab, $day, $day)[$day]['state'] === 'run') {
+            // Several days: back to the usual plan, days off included. One day: "yes, it runs", so if the
+            // plan or a holiday says otherwise, that has to be written down.
+            if ($bulk || $usual() === 'run') {
                 return;
             }
+        } elseif ($do === 'times' && $usual() !== 'run') {
+            $plan['name'] = self::FORCED;   // new times on a day that is normally off mean the cab does run
         }
         DB::table('cab_calendar')->insert($at + $plan + ['created_by' => $by ?: null, 'created_at' => $now]);
     }
@@ -481,6 +540,25 @@ class CabRecord
             return;
         }
         DB::table('cab_runs')->where('id', $run->id)->update(['pay' => null, 'note' => '', 'decided_by' => null, 'decided_at' => null, 'updated_at' => date('Y-m-d H:i:s')]);
+    }
+
+    /**
+     * The cab comes back after a break: the empty days in between were days off, not missed ones. Only call inside exclusive().
+     * @param string $since when the cab stopped. Pick-ups before that moment may well have happened, so those days stay.
+     * @return int how many days became days off
+     */
+    public function restAway(object $cab, string $since, int $by): int
+    {
+        $to   = CabService::addDays(date('Y-m-d'), -1);
+        $from = max(substr($since, 0, 10), CabService::addDays($to, -400));
+        $n    = 0;
+        foreach ($from > $to ? [] : $this->days($cab, $from, $to) as $d => $x) {
+            if (in_array($x['status'], ['missing', 'open'], true) && $x['run'] === null && $x['pickAt'] >= strtotime($since)) {
+                $this->apply((int) $cab->id, $d, $x, 'off', [], $by, true);
+                $n++;
+            }
+        }
+        return $n;
     }
 
     // =========================================================================
@@ -518,10 +596,12 @@ class CabRecord
             $this->svc->log($by, 'cab_driver_added', 'cab_drivers', $id, $row);
             return $id;
         }
-        if (!$this->driver($cabId, $id)) {
+        $was = $this->driver($cabId, $id);
+        if (!$was) {
             throw new \DomainException('That driver was not found.');
         }
-        DB::table('cab_drivers')->where('id', $id)->update($row + ['updated_at' => $now]);
+        // While a link is off, updated_at says since when (see driverAction)
+        DB::table('cab_drivers')->where('id', $id)->update($row + ($was->active ? ['updated_at' => $now] : []));
         $this->svc->log($by, 'cab_driver_updated', 'cab_drivers', $id, $row);
         return $id;
     }
@@ -540,13 +620,16 @@ class CabRecord
     public function driverAction(int $cabId, int $id, string $do, int $by): void
     {
         $this->svc->exclusive(function () use ($cabId, $id, $do, $by) {
-            if (!$this->driver($cabId, $id)) {
+            $was = $this->driver($cabId, $id);
+            if (!$was) {
                 throw new \DomainException('That driver was not found.');
             }
+            // Switched off by mistake and back on within a day or so: keep asking about the days in between
+            $brief = strtotime($was->updated_at) > time() - 129600;
             $row = match ($do) {
                 'link'  => self::newToken() + ['push' => null, 'first_seen_at' => null, 'last_seen_at' => null],
                 'stop'  => ['active' => 0, 'push' => null],
-                'start' => ['active' => 1, 'app_from' => date('Y-m-d')],
+                'start' => ['active' => 1] + ($brief ? [] : ['app_from' => date('Y-m-d')]),
                 default => throw new \DomainException('Choose what to do.'),
             };
             DB::table('cab_drivers')->where('id', $id)->update($row + ['updated_at' => date('Y-m-d H:i:s')]);
@@ -603,12 +686,16 @@ class CabRecord
         $now ??= time();
         $today = date('Y-m-d', $now);
         $first = date('Y-m-01', strtotime(substr($today, 0, 7) . '-01 -1 month'));
-        $days  = $this->days($driver->cab, $first, CabService::addDays($today, 14), $now);
+        $days  = $this->days($driver->cab, self::lookBack($today), CabService::addDays($today, 14), $now);
+        // Older than last month, only the days still waiting for this driver
+        $days  = array_filter($days, fn($x, $d) => $d >= $first || ($x['status'] === 'missing' && $d >= $driver->app_from), ARRAY_FILTER_USE_BOTH);
         $ms    = fn(?int $t): ?int => $t === null ? null : $t * 1000;
         $at    = fn(?string $t): ?int => $t === null ? null : strtotime($t) * 1000;
         $list  = $months = [];
         foreach ($days as $d => $x) {
-            $months[substr($d, 0, 7)][$d] = $x;
+            if ($d >= $first) {
+                $months[substr($d, 0, 7)][$d] = $x;   // older months are not complete here, so no totals for them
+            }
             $r = $x['run'];
             $list[] = ['d' => $d, 'st' => $x['state'], 'n' => $x['name'], 's' => $x['status'], 'pa' => $ms($x['pickAt']), 'da' => $ms($x['dropAt']), 'po' => $ms($x['pickOpen']),
                 'do' => $ms($x['dropOpen']), 'cl' => $ms($x['closeAt']), 'p' => $r->pick ?? null, 'pt' => $at($r->pick_at ?? null), 'pw' => $r->pick_why ?? '',
@@ -642,9 +729,22 @@ class CabRecord
         if ($day === null || !in_array($leg, ['pick', 'drop'], true) || !in_array($v, ['yes', 'no', ''], true)) {
             throw new \DomainException('bad_request');
         }
-        return $this->svc->exclusive(function () use ($driver, $day, $leg, $v, $why, $tap, $now) {
-            $x = $this->days($driver->cab, $day, $day, $now)[$day];
-            if ($x['state'] === 'before' || $day < $driver->app_from) {
+        $col  = $leg === 'pick' ? 'pick' : 'dropoff';
+        $why  = $v === 'no' ? $why : '';
+        $same = fn(?object $r): bool => $v === '' ? ($r->{$col} ?? null) === null : ($r->{$col} ?? null) === $v && $r->{"{$col}_why"} === $why;
+        // Sent twice, or nothing to change: no lock, no write, no log line
+        if ($same(DB::table('cab_runs')->where('cab_id', $driver->cab_id)->where('day', $day)->first())) {
+            return 'saved';
+        }
+        return $this->svc->exclusive(function () use ($driver, $day, $leg, $col, $v, $why, $same, $tap, $now) {
+            // Read again inside the lock: the link may have been switched off a moment ago
+            $me  = DB::table('cab_drivers')->where('id', $driver->id)->where('link_hash', $driver->link_hash)->where('active', 1)->first();
+            $cab = $me ? $this->svc->cab((int) $me->cab_id) : null;
+            if (!$cab || !$cab->active) {
+                throw new \DomainException('not_asked');
+            }
+            $x = $this->days($cab, $day, $day, $now)[$day];
+            if ($x['state'] === 'before' || $day < $me->app_from) {
                 throw new \DomainException('not_asked');
             }
             if ($tap < $x['pickOpen'] - 43200) {
@@ -654,26 +754,63 @@ class CabRecord
             if ($x['lock'] !== null || ($r && $r->pay !== null)) {
                 return 'settled';
             }
-            $col    = $leg === 'pick' ? 'pick' : 'dropoff';
-            $closed = $tap > $x['closeAt'];
-            if ($closed && ($v === '' || ($r->{$col} ?? null) !== null)) {
+            if ($same($r)) {
+                return 'saved';
+            }
+            $had = $r->{$col} ?? null;
+            // A later answer is already here (another driver, or the same one online). One phone sends its answers
+            // in order, but a slow line makes the first look later than it was: allow for that.
+            if ($had !== null && strtotime($r->{"{$col}_at"}) > $tap + ((int) $r->driver_id === (int) $me->id ? 60 : 0)) {
                 return 'closed';
+            }
+            // "Closed" goes by when the answer ARRIVES. The tap time comes from the phone, whose clock anyone
+            // can change: it is kept for the admin to see, but an answer that arrives late is always checked.
+            $closed = $now > $x['closeAt'];
+            $onTime = $tap <= $x['closeAt'];
+            // An answer already waiting for an admin after a take-back may still be corrected; it stays with the admin.
+            if ($closed && $had !== null && !$onTime && $r->{"{$col}_flag"} !== 'back') {
+                return 'closed';
+            }
+            // A day that is over is not emptied any more: the answer stays, and an admin looks at it
+            $back = $v === '' && $closed;
+            if ($back && $r->{"{$col}_flag"} === 'back') {
+                return 'saved';
+            }
+            if (!$this->allow((int) $me->id, $now)) {
+                return 'again';
             }
             $opens = $leg === 'pick' ? $x['pickOpen'] : $x['dropOpen'];
             $row   = $v === '' ? [$col => null, "{$col}_at" => null, "{$col}_why" => '', "{$col}_flag" => '']
-                : [$col => $v, "{$col}_at" => date('Y-m-d H:i:s', $tap), "{$col}_why" => $v === 'no' ? $why : '',
-                    "{$col}_flag" => $closed ? 'late' : ($v === 'yes' && $tap < $opens ? 'early' : '')];
-            $this->putRun(['cab_id' => (int) $driver->cab_id, 'day' => $day], $row + ['driver_id' => (int) $driver->id], $r);
-            $this->svc->log(0, 'cab_driver_answer', 'cabs', (int) $driver->cab_id, ['driver' => $driver->name, 'day' => $day, 'leg' => $leg, 'answer' => $v === '' ? 'taken back' : $v]
-                + array_filter(['why' => $row["{$col}_why"], 'flag' => $row["{$col}_flag"], 'tapped' => $now - $tap > 60 ? date('Y-m-d H:i', $tap) : '']));
+                : [$col => $v, "{$col}_at" => date('Y-m-d H:i:s', $tap), "{$col}_why" => $why,
+                    "{$col}_flag" => $closed ? ($onTime ? 'sent' : 'late') : ($v === 'yes' && $tap < $opens ? 'early' : '')];
+            if ($back) {
+                $row = ["{$col}_flag" => 'back'];
+            }
+            $this->putRun(['cab_id' => (int) $cab->id, 'day' => $day], $row + ($back ? [] : ['driver_id' => (int) $me->id]), $r);
+            $this->svc->log(0, 'cab_driver_answer', 'cabs', (int) $cab->id, ['driver' => $me->name, 'day' => $day, 'leg' => $leg, 'answer' => $v === '' ? 'taken back' : $v]
+                + array_filter(['was' => $had, 'why' => $why, 'flag' => $row["{$col}_flag"], 'phone_says' => $now - $tap > 60 ? date('Y-m-d H:i', $tap) : '']));
             return 'saved';
-        });
+        }, 3);
+    }
+
+    /** A person changes a handful of answers a day. Past the limit the phone keeps the rest and tries again later. */
+    private function allow(int $driverId, int $now): bool
+    {
+        $key  = 'cab.rate.' . $driverId;
+        $hour = date('YmdH', $now);
+        [$h, $n] = array_pad(explode('|', (string) DB::table('system_config')->where('key', $key)->value('value')), 2, '0');
+        $n = $h === $hour ? (int) $n : 0;
+        if ($n >= self::MAX_PER_HOUR) {
+            return false;
+        }
+        DB::table('system_config')->updateOrInsert(['key' => $key], ['value' => $hour . '|' . ($n + 1)]);
+        return true;
     }
 
     public function setLang(object $driver, mixed $lang): void
     {
         if (is_string($lang) && isset(self::LANGS[$lang]) && $lang !== $driver->lang) {
-            DB::table('cab_drivers')->where('id', $driver->id)->update(['lang' => $lang, 'updated_at' => date('Y-m-d H:i:s')]);
+            DB::table('cab_drivers')->where('id', $driver->id)->where('link_hash', $driver->link_hash)->where('active', 1)->update(['lang' => $lang, 'updated_at' => date('Y-m-d H:i:s')]);
         }
     }
 
@@ -683,7 +820,7 @@ class CabRecord
         if (!is_string($endpoint) || !CabPush::allowed($endpoint)) {
             return false;
         }
-        DB::table('cab_drivers')->where('id', $driver->id)->update(['push' => $endpoint, 'updated_at' => date('Y-m-d H:i:s')]);
+        DB::table('cab_drivers')->where('id', $driver->id)->where('link_hash', $driver->link_hash)->where('active', 1)->update(['push' => $endpoint, 'updated_at' => date('Y-m-d H:i:s')]);
         return true;
     }
 
@@ -708,23 +845,25 @@ class CabRecord
         $today = date('Y-m-d', $now);
         foreach ($this->svc->cabs(true) as $cab) {
             $drivers = array_filter($this->drivers((int) $cab->id), fn($d) => $d->active);
-            foreach ($this->days($cab, CabService::addDays($today, -3), $today, $now) as $day => $x) {
+            foreach ($this->days($cab, CabService::addDays($today, -35), $today, $now) as $day => $x) {
                 if ($x['status'] === 'open') {
-                    $leg = ($x['run']->pick ?? null) === null ? 'pick' : 'drop';
                     $to  = array_filter($drivers, fn($d) => $d->push !== null && $d->app_from <= $day);
-                    if ($to && $now >= $x[$leg . 'At'] + self::REMIND_AFTER && $this->claim((int) $cab->id, $day, $leg)) {
-                        foreach ($to as $d) {
-                            $code = CabPush::send($d->push);
-                            if ($code === 404 || $code === 410) {
-                                DB::table('cab_drivers')->where('id', $d->id)->update(['push' => null]);   // the app was removed from that phone
-                            }
-                            $out['driver'] += $code >= 200 && $code < 300 ? 1 : 0;
+                    $due = array_filter(['pick' => 'pick', 'drop' => 'dropoff'], fn($col, $leg) => ($x['run']->{$col} ?? null) === null && $now >= $x[$leg . 'At'] + self::REMIND_AFTER, ARRAY_FILTER_USE_BOTH);
+                    $new = $to ? array_filter(array_keys($due), fn($leg) => $this->claim((int) $cab->id, $day, $leg)) : [];
+                    foreach ($new ? $to : [] as $d) {
+                        $code = CabPush::send($d->push);
+                        if ($code === 404 || $code === 410) {
+                            DB::table('cab_drivers')->where('id', $d->id)->update(['push' => null]);   // the app was removed from that phone
                         }
+                        $out['driver'] += $code >= 200 && $code < 300 ? 1 : 0;
                     }
                 }
                 // Only fresh ones: setting up a cab with past days must not set off a pile of alerts
-                if (in_array($x['status'], ['missing', 'check'], true) && $x['closeAt'] < $now && $x['closeAt'] > $now - 129600 && $this->claim((int) $cab->id, $day, $x['status'])) {
-                    $out['admin'] += $this->tellAdmins($cab, $day, $x['status']);
+                if (in_array($x['status'], ['missing', 'check'], true) && $x['closeAt'] < $now) {
+                    $since = $x['status'] === 'check' ? max($x['closeAt'], strtotime($x['run']->updated_at)) : $x['closeAt'];
+                    if ($since > $now - 129600 && $this->claim((int) $cab->id, $day, $x['status'])) {
+                        $out['admin'] += $this->tellAdmins($cab, $day, $x['status']);
+                    }
                 }
             }
         }
