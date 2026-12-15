@@ -182,6 +182,10 @@ class SimpleViewController
         if ($res['success']) {
             return $this->json($response, ['success' => true, 'message' => 'Approved and sent to ' . $message->thread->customer_email . '.']);
         }
+        if (!empty($res['not_pending'])) {
+            return $this->json($response, ['success' => false, 'remove' => true,
+                'error' => 'This email is no longer waiting — someone may have dealt with it already.']);
+        }
         $stillWaiting = CustomerEmailMessage::find($message->id)?->status === CustomerEmailMessage::STATUS_PENDING_APPROVAL;
         return $this->json($response, $stillWaiting
             ? ['success' => false, 'error' => $this->plain($res['error'] ?? 'The email could not be sent.') . ' Nothing was changed.']

@@ -84,6 +84,13 @@ function getScheduledEndTimestamp(AttendanceSession $session): int
         $endTs += 86400;
     }
 
+    // Round-the-clock shift (start = end, e.g. 18:00 to 18:00): someone who clocks in
+    // a little before it starts is here for the NEW window, not the last minutes of the
+    // old one. Without this, a 17:50 clock-in was closed at 19:00 with 10 minutes' work.
+    if ($schedEnd === ($session->scheduled_start ?? null) && $endTs - $clockInTs <= 3 * 3600) {
+        $endTs += 86400;
+    }
+
     return $endTs;
 }
 

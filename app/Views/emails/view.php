@@ -5,7 +5,8 @@
  * @var \App\Models\CustomerEmailThread $thread  (with messages.author, messages.approver)
  * @var \Illuminate\Support\Collection  $notes
  * @var string $role
- * @var bool   $canApprove
+ * @var int[]  $approvable    ids of waiting emails this person may approve
+ * @var bool   $sendsDirect   their own reply goes out without approval
  * @var array  $flash
  */
 use App\Models\CustomerEmailMessage;
@@ -53,9 +54,10 @@ tailwind.config = { darkMode: "class", theme: { extend: {
   <?php
   $flashMap = [
     'sent'       => ['emerald', 'Email sent to the customer.'],
-    'submitted'  => ['amber',   'Email submitted for manager approval.'],
+    'submitted'  => ['amber',   'Email submitted for approval.'],
     'approved'   => ['emerald', 'Email approved and sent.'],
     'rejected'   => ['rose',    'Email rejected.'],
+    'handled'    => ['amber',   'Someone else had already dealt with this email. See its status below.'],
     'send_error' => ['rose',    'The email could not be sent. Check the error log and try again.'],
   ];
   foreach ($flashMap as $k => [$c, $msg]):
@@ -109,7 +111,7 @@ tailwind.config = { darkMode: "class", theme: { extend: {
           </div>
         <?php endif; ?>
 
-        <?php if ($m->status === 'pending_approval' && $canApprove): ?>
+        <?php if (in_array((int) $m->id, $approvable, true)): ?>
           <div class="mt-4 flex items-center gap-2 border-t border-slate-100 pt-3">
             <form method="POST" action="/emails/message/<?= $m->id ?>/approve" class="inline">
               <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf) ?>"/>
@@ -167,11 +169,12 @@ tailwind.config = { darkMode: "class", theme: { extend: {
       <div class="mt-2"><?php $pickerId = 'replyAttach'; require __DIR__ . '/_attach_picker.php'; ?></div>
       <div class="flex items-center justify-between mt-3">
         <p class="text-[11px] text-slate-400">
-          <?= $canApprove ? 'Sends immediately on submit.' : 'Queued for manager approval.' ?>
+          <?= $sendsDirect ? 'Sends immediately on submit.'
+              : (($role ?? '') === 'supervisor' ? 'A manager or admin approves it first.' : 'Your team leader, a manager or an admin approves it first.') ?>
         </p>
         <button type="submit" class="inline-flex items-center gap-2 px-5 py-2.5 bg-primary text-white text-sm font-bold rounded-xl hover:bg-primary-500">
-          <span class="material-symbols-outlined text-base"><?= $canApprove ? 'send' : 'schedule_send' ?></span>
-          <?= $canApprove ? 'Send reply' : 'Submit for approval' ?>
+          <span class="material-symbols-outlined text-base"><?= $sendsDirect ? 'send' : 'schedule_send' ?></span>
+          <?= $sendsDirect ? 'Send reply' : 'Submit for approval' ?>
         </button>
       </div>
     </form>

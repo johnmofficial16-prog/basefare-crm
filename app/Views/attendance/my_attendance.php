@@ -85,6 +85,8 @@ tailwind.config={darkMode:"class",theme:{extend:{colors:{primary:"#163274","prim
     $progressPct   = min(100, max(0, round($elapsedSecs / $shiftDuration * 100)));
     $isActive      = $todaySession->status === 'active';
     $clockOutTime  = $todaySession->clock_out;
+    // A team leader who clocked in without a shift has no set hours to measure against
+    $noSetHours    = $schedStart === $schedEnd && $schedStart === date('H:i:00', $clockInTs);
   ?>
   <div class="bg-gradient-to-br from-primary to-primary-container rounded-2xl p-6 mb-8 text-white shadow-xl shadow-primary/30">
     <div class="flex items-start justify-between mb-4">
@@ -121,6 +123,7 @@ tailwind.config={darkMode:"class",theme:{extend:{colors:{primary:"#163274","prim
     </div>
 
     <!-- Shift progress bar -->
+    <?php if (!$noSetHours): ?>
     <div class="mb-4">
       <div class="flex justify-between text-xs text-white/60 mb-1">
         <span><?= date('g:i A', $schedStartTs) ?></span>
@@ -130,6 +133,7 @@ tailwind.config={darkMode:"class",theme:{extend:{colors:{primary:"#163274","prim
         <div class="bg-white rounded-full h-2 transition-all" style="width:<?= $progressPct ?>%"></div>
       </div>
     </div>
+    <?php endif; ?>
 
     <!-- Today's breaks -->
     <?php if ($todaySession->breaks->isNotEmpty()): ?>

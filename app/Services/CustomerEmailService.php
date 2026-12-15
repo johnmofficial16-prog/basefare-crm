@@ -20,9 +20,10 @@ use PHPMailer\PHPMailer\Exception;
  *  - Build a SAFE grounding context from a transaction (whitelist only — never
  *    card data) for the AI drafter.
  *  - Create threads + outbound messages with the approval state machine:
- *      agents/supervisors → pending_approval
- *      managers/admins    → auto-approved and sent immediately
- *  - Approve / reject pending messages (manager/admin).
+ *      agents/team leaders → pending_approval
+ *      managers/admins     → auto-approved and sent immediately
+ *  - Approve / reject pending messages (admin: all; manager and team leader:
+ *    their own team's, never their own).
  *  - Send via SMTP (PHPMailer) wrapped in the branded shell, with a stable
  *    Message-ID + Reply-To + In-Reply-To/References so the IMAP poller can
  *    thread customer replies back to the right conversation.
@@ -37,8 +38,17 @@ class CustomerEmailService
     const SUPPORT_NAME  = 'Reservation Desk';
     const TOLL_FREE     = '888 608 4011';
 
-    /** Roles allowed to approve, and to send their own composition directly. */
-    const APPROVER_ROLES = [User::ROLE_ADMIN, User::ROLE_MANAGER];
+    /**
+     * Roles allowed to approve other people's emails. Managers and team leaders
+     * only for their own team, see mayDecide(). (Team leaders: John, 15 Dec 2026.)
+     */
+    const APPROVER_ROLES = [User::ROLE_ADMIN, User::ROLE_MANAGER, User::ROLE_SUPERVISOR];
+
+    /**
+     * Roles whose own emails go out at once. A team leader's own email still needs
+     * a manager or admin, the same rule as their own bookings.
+     */
+    const DIRECT_SEND_ROLES = [User::ROLE_ADMIN, User::ROLE_MANAGER];
 
     // =========================================================================
     // GROUNDING (safe whitelist for the AI)
@@ -249,7 +259,7 @@ class CustomerEmailService
         User $creator,
         ?CustomerEmailMessage $inReplyTo = null
     ): array {
-        $autoApprove = $this->canApprove($creator->role);
+        $autoApprove = $this->sendsDirectly($creator->role);
 
         $message = CustomerEmailMessage::create([
             'thread_id'     => $thread->id,
@@ -286,7 +296,7 @@ class CustomerEmailService
                     'send_error' => $sendResult['error'] ?? null];
         }
 
-        // Needs manager approval — notify, do not send.
+        // Needs approval: do not send.
         RecordNote::log('customer_email', $thread->id, $creator->id,
             'Email drafted and submitted for approval.', 'note');
         $this->touchThread($thread, $thread->status);
@@ -299,20 +309,21 @@ class CustomerEmailService
 
     /**
      * Approve a pending message and send it. Returns the send result.
+     * 'not_pending' is set when somebody else approved or rejected it first.
      *
-     * @return array {success:bool, error?:string}
+     * @return array {success:bool, error?:string, not_pending?:bool}
      */
     public function approveAndSend(CustomerEmailMessage $message, User $approver): array
     {
-        if ($message->status !== CustomerEmailMessage::STATUS_PENDING_APPROVAL) {
-            return ['success' => false, 'error' => 'This message is not pending approval.'];
-        }
-
-        $message->update([
+        // Claim it in one step: a team leader, their manager and an admin can all
+        // have this email on screen, and the customer must only ever get it once.
+        if (!$this->claimPending($message, [
             'status'      => CustomerEmailMessage::STATUS_APPROVED,
             'approved_by' => $approver->id,
             'approved_at' => Carbon::now(),
-        ]);
+        ])) {
+            return ['success' => false, 'not_pending' => true, 'error' => 'This message is not pending approval.'];
+        }
 
         $thread     = $message->thread;
         $sendResult = $this->send($thread, $message);
@@ -331,18 +342,30 @@ class CustomerEmailService
 
     public function reject(CustomerEmailMessage $message, User $approver, string $reason): bool
     {
-        if ($message->status !== CustomerEmailMessage::STATUS_PENDING_APPROVAL) {
-            return false;
-        }
-        $message->update([
+        if (!$this->claimPending($message, [
             'status'          => CustomerEmailMessage::STATUS_REJECTED,
             'approved_by'     => $approver->id,
             'approved_at'     => Carbon::now(),
             'rejected_reason' => mb_substr(trim($reason), 0, 500),
-        ]);
+        ])) {
+            return false;
+        }
         RecordNote::log('customer_email', $message->thread_id, $approver->id,
             'Email rejected: ' . $reason, 'note');
         return true;
+    }
+
+    /**
+     * Move a message out of "pending approval", but only if it is still there.
+     * False means somebody else dealt with it first.
+     */
+    private function claimPending(CustomerEmailMessage $message, array $changes): bool
+    {
+        $claimed = CustomerEmailMessage::where('id', $message->id)
+            ->where('status', CustomerEmailMessage::STATUS_PENDING_APPROVAL)
+            ->update($changes);
+        $message->refresh();
+        return $claimed === 1;
     }
 
     // =========================================================================
@@ -514,9 +537,42 @@ class CustomerEmailService
     // HELPERS
     // =========================================================================
 
+    /** May this role approve other people's emails at all? */
     public function canApprove(?string $role): bool
     {
         return in_array($role, self::APPROVER_ROLES, true);
+    }
+
+    /** Do this role's own emails go to the customer without approval? */
+    public function sendsDirectly(?string $role): bool
+    {
+        return in_array($role, self::DIRECT_SEND_ROLES, true);
+    }
+
+    /**
+     * Whose emails this person may approve: null = everyone's (admin), otherwise
+     * a list of user ids. Never includes the person themselves.
+     */
+    public function approvableAuthorIds(User $approver): ?array
+    {
+        if ($approver->role === User::ROLE_ADMIN) return null;
+        if (!$this->canApprove($approver->role))  return [];
+        return array_map('intval', $approver->getTeamAgentIds(true)); // incl. suspended ex-reports, as before
+    }
+
+    /** Emails waiting for this person to approve. */
+    public function waitingFor(User $approver)
+    {
+        $ids = $this->approvableAuthorIds($approver);
+        return CustomerEmailMessage::pendingApproval()
+            ->when($ids !== null, fn($q) => $q->whereIn('created_by', $ids ?: [-1]));
+    }
+
+    /** May this person approve or reject this particular email? */
+    public function mayDecide(User $approver, CustomerEmailMessage $message): bool
+    {
+        $ids = $this->approvableAuthorIds($approver);
+        return $ids === null || in_array((int) $message->created_by, $ids, true);
     }
 
     private function touchThread(CustomerEmailThread $thread, string $status): void

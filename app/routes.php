@@ -14,6 +14,7 @@ use App\Controllers\InvoiceController;
 use App\Controllers\AnalyticsController;
 use App\Controllers\ChargebackController;
 use App\Controllers\ReminderController;
+use App\Controllers\CabController;
 use App\Controllers\CallLogController;
 use App\Controllers\KraController;
 use App\Controllers\ChatController;
@@ -150,6 +151,37 @@ $app->group('/users', function ($group) {
 // Payroll / Salary Slip Maker (admin only)
 $app->group('/payroll', function ($group) {
     $group->get('', [PayrollController::class, 'slipMaker']);
+})
+->add(new AttendanceGateMiddleware())
+->add(new IpRestrictionMiddleware())
+->add(new AuthMiddleware([User::ROLE_ADMIN]));
+
+// ==========================================================================
+// Office Cab (admin only): which days the cab came, who uses it, and the bills.
+// ==========================================================================
+$app->group('/cabs', function ($group) {
+    $group->get('',                                    [CabController::class, 'register']);
+    $group->get('/day/{date:\d{4}-\d{2}-\d{2}}',       [CabController::class, 'day']);
+    $group->post('/mark',                              [CabController::class, 'mark']);          // AJAX
+    $group->post('/mark-all',                          [CabController::class, 'markAll']);
+    $group->get('/users',                              [CabController::class, 'users']);
+    $group->get('/users/new',                          [CabController::class, 'userForm']);
+    $group->post('/users/new',                         [CabController::class, 'saveUser']);
+    $group->get('/users/{id:[0-9]+}',                  [CabController::class, 'userForm']);
+    $group->post('/users/{id:[0-9]+}',                 [CabController::class, 'saveUser']);
+    $group->post('/users/{id:[0-9]+}/delete',          [CabController::class, 'deleteUser']);
+    $group->get('/cab/new',                            [CabController::class, 'cabForm']);
+    $group->post('/cab/new',                           [CabController::class, 'saveCab']);
+    $group->get('/cab/{id:[0-9]+}',                    [CabController::class, 'cabForm']);
+    $group->post('/cab/{id:[0-9]+}',                   [CabController::class, 'saveCab']);
+    $group->post('/cab/{id:[0-9]+}/{action:remove|restore}', [CabController::class, 'cabAction']);
+    $group->get('/invoices',                           [CabController::class, 'invoices']);
+    $group->get('/invoices/new',                       [CabController::class, 'invoiceForm']);
+    $group->post('/invoices/preview',                  [CabController::class, 'preview']);       // AJAX
+    $group->post('/invoices/new',                      [CabController::class, 'saveInvoice']);   // AJAX
+    $group->get('/invoices/{id:[0-9]+}',               [CabController::class, 'invoice']);
+    $group->post('/invoices/{id:[0-9]+}/{action:paid|unpaid|cancel}', [CabController::class, 'invoiceAction']);
+    $group->post('/company',                           [CabController::class, 'saveCompany']);
 })
 ->add(new AttendanceGateMiddleware())
 ->add(new IpRestrictionMiddleware())
@@ -532,7 +564,7 @@ $app->group('/admin/survey', function ($group) {
 
 // ==========================================================================
 // Customer Emails — AI-drafted, two-way (behind Auth + AttendanceGate)
-// Agents draft (AI) → manager approves → SMTP send. Replies pulled via IMAP.
+// Agents draft (AI) → team leader, manager or admin approves → SMTP send. Replies pulled via IMAP.
 // ==========================================================================
 $app->group('/emails', function ($group) {
     $group->get('',                              [CustomerEmailController::class, 'index']);
@@ -542,9 +574,9 @@ $app->group('/emails', function ($group) {
     $group->post('/draft',                       [CustomerEmailController::class, 'draft']);          // AJAX → AI
     $group->post('/compose',                     [CustomerEmailController::class, 'store']);
     $group->get('/attachment/{id:[0-9]+}',       [CustomerEmailController::class, 'attachment']);     // access-checked file download
-    $group->get('/approvals',                    [CustomerEmailController::class, 'approvals']);      // manager/admin queue
-    $group->post('/message/{mid:[0-9]+}/approve',[CustomerEmailController::class, 'approve']);        // manager/admin only
-    $group->post('/message/{mid:[0-9]+}/reject', [CustomerEmailController::class, 'reject']);         // manager/admin only
+    $group->get('/approvals',                    [CustomerEmailController::class, 'approvals']);      // admin; manager + team leader: own team
+    $group->post('/message/{mid:[0-9]+}/approve',[CustomerEmailController::class, 'approve']);        // same, never their own
+    $group->post('/message/{mid:[0-9]+}/reject', [CustomerEmailController::class, 'reject']);
     $group->get('/{id:[0-9]+}',                  [CustomerEmailController::class, 'view']);
     $group->post('/{id:[0-9]+}/reply',           [CustomerEmailController::class, 'reply']);
     $group->post('/{id:[0-9]+}/close',           [CustomerEmailController::class, 'close']);

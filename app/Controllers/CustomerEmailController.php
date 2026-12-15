@@ -20,8 +20,9 @@ use Psr\Http\Message\ServerRequestInterface as Request;
  * Agent-facing /emails routes — behind AuthMiddleware + AttendanceGateMiddleware.
  *
  * Flow: agent composes an intent → AI drafts (draft, AJAX) → agent edits the
- * preview → submits. Agents/supervisors create messages in 'pending_approval';
- * managers/admins auto-send. Approvers work the /emails/approvals queue.
+ * preview → submits. Agents and team leaders create messages in 'pending_approval';
+ * managers/admins auto-send. Approvers (admins; managers and team leaders for their
+ * own team) work the /emails/approvals queue.
  */
 class CustomerEmailController
 {
@@ -55,11 +56,9 @@ class CustomerEmailController
             $result = $this->service->listThreads($page, 25, $filters, $userId);
         }
 
-        $pendingCount = $this->service->canApprove($role)
-            ? CustomerEmailMessage::pendingApproval()
-                ->when($role === User::ROLE_MANAGER, fn($q) =>
-                    $q->whereIn('created_by', $this->getManagerTeamIds($userId)))
-                ->count()
+        $me = User::find($userId);
+        $pendingCount = $me && $this->service->canApprove($role)
+            ? $this->service->waitingFor($me)->count()
             : 0;
 
         return $this->render($response, 'emails/list.php', $result + [
@@ -84,7 +83,7 @@ class CustomerEmailController
 
         return $this->render($response, 'emails/compose.php', [
             'role'         => $role,
-            'canApprove'   => $this->service->canApprove($role),
+            'sendsDirect'  => $this->service->sendsDirectly($role),
             'aiConfigured' => $this->ai->isConfigured(),
         ]);
     }
@@ -317,18 +316,31 @@ class CustomerEmailController
             ->where('entity_id', $thread->id)
             ->orderBy('created_at', 'asc')->get();
 
+        // Which of the waiting emails in this conversation this person may approve
+        $me = User::find($userId);
+        $approvable = [];
+        if ($me && $this->service->canApprove($role)) {
+            foreach ($thread->messages as $m) {
+                if ($m->status === CustomerEmailMessage::STATUS_PENDING_APPROVAL && $this->service->mayDecide($me, $m)) {
+                    $approvable[] = (int) $m->id;
+                }
+            }
+        }
+
         $p = $request->getQueryParams();
         return $this->render($response, 'emails/view.php', [
-            'thread'     => $thread,
-            'notes'      => $notes,
-            'role'       => $role,
-            'canApprove' => $this->service->canApprove($role),
+            'thread'      => $thread,
+            'notes'       => $notes,
+            'role'        => $role,
+            'approvable'  => $approvable,
+            'sendsDirect' => $this->service->sendsDirectly($role),
             'flash'      => [
                 'sent'       => isset($p['sent']),
                 'submitted'  => isset($p['submitted']),
                 'send_error' => isset($p['send_error']),
                 'approved'   => isset($p['approved']),
                 'rejected'   => isset($p['rejected']),
+                'handled'    => isset($p['handled']),
             ],
         ]);
     }
@@ -397,7 +409,7 @@ class CustomerEmailController
     }
 
     // =========================================================================
-    // APPROVAL QUEUE + ACTIONS (manager/admin)
+    // APPROVAL QUEUE + ACTIONS (admin; manager and team leader for their team)
     // =========================================================================
 
     public function approvals(Request $request, Response $response): Response
@@ -409,12 +421,14 @@ class CustomerEmailController
             return $response->withHeader('Location', '/emails')->withStatus(302);
         }
 
-        $query = CustomerEmailMessage::with(CustomerEmailAttachment::tableReady()
-                ? ['thread', 'author', 'attachments'] : ['thread', 'author'])
-            ->pendingApproval()->orderBy('created_at', 'asc');
-        if ($role === User::ROLE_MANAGER) {
-            $query->whereIn('created_by', $this->getManagerTeamIds($userId));
+        $me = User::find($userId);
+        if (!$me) {
+            return $response->withHeader('Location', '/emails')->withStatus(302);
         }
+        $query = $this->service->waitingFor($me)
+            ->with(CustomerEmailAttachment::tableReady()
+                ? ['thread', 'author', 'attachments'] : ['thread', 'author'])
+            ->orderBy('created_at', 'asc');
 
         return $this->render($response, 'emails/approvals.php', [
             'messages' => $query->get(),
@@ -450,22 +464,22 @@ class CustomerEmailController
             return $response->withHeader('Location', '/emails/approvals')->withStatus(302);
         }
 
-        // Managers may only action their own team's drafts.
-        if ($role === User::ROLE_MANAGER
-            && !in_array($message->created_by, $this->getManagerTeamIds($userId), true)) {
-            $_SESSION['flash_error'] = 'Access denied.';
+        // Managers and team leaders may only action their own team's drafts, never their own.
+        $approver = User::find($userId);
+        if (!$approver || !$this->service->mayDecide($approver, $message)) {
+            $_SESSION['flash_error'] = 'You can only approve emails written by your own team.';
             return $response->withHeader('Location', '/emails/approvals')->withStatus(302);
         }
 
-        $approver = User::find($userId);
         $threadId = $message->thread_id;
 
         if ($action === 'approve') {
             $res = $this->service->approveAndSend($message, $approver);
-            $flash = $res['success'] ? 'approved=1' : 'send_error=1';
+            $flash = $res['success'] ? 'approved=1' : (!empty($res['not_pending']) ? 'handled=1' : 'send_error=1');
         } else {
-            $this->service->reject($message, $approver, trim($body['reason'] ?? 'No reason given'));
-            $flash = 'rejected=1';
+            $reason = trim((string) ($body['reason'] ?? ''));
+            $flash  = $this->service->reject($message, $approver, $reason !== '' ? $reason : 'No reason given')
+                ? 'rejected=1' : 'handled=1';
         }
 
         return $response->withHeader('Location', '/emails/' . $threadId . '?' . $flash)->withStatus(302);

@@ -15,7 +15,8 @@ use Slim\Psr7\Response as SlimResponse;
  * Sits on ALL CRM routes (except login, logout, clock-in, and attendance APIs).
  * Forces agents to clock in before they can access any CRM feature.
  * 
- * Admins and Managers bypass this gate entirely.
+ * Admins and Managers bypass this gate entirely. Team leaders don't, but they can
+ * clock themselves in at any time (AttendanceService::attemptClockIn).
  * Uses 60-second session cache to reduce DB hits.
  *
  * Architecture Reference: Section 1.1
@@ -54,7 +55,9 @@ class AttendanceGateMiddleware
 
         if ($stateInfo['state'] === AttendanceService::STATE_CLOCKED_OUT) {
             // Agent clocked out for the day — redirect to clock-in page with a message
-            $_SESSION['flash_info'] = 'You have clocked out for today. Contact admin if you need to resume.';
+            $_SESSION['flash_info'] = $role === User::ROLE_SUPERVISOR
+                ? 'You are clocked out. Clock in again to carry on working.'
+                : 'You have clocked out for today. Contact admin if you need to resume.';
             $response = new SlimResponse();
             return $response->withHeader('Location', '/clock-in')->withStatus(302);
         }

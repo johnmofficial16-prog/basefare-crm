@@ -19,6 +19,7 @@ $navItems = [
     ['href' => '/analytics',               'icon' => 'insights',       'label' => 'Centre Analytics', 'key' => 'analytics',     'roles' => ['admin']],
     ['href' => '/chargebacks',             'icon' => 'credit_card_off','label' => 'Chargebacks & Refunds', 'key' => 'chargebacks', 'roles' => ['admin']],
     ['href' => '/shifts/week',             'icon' => 'calendar_month', 'label' => 'Shift Schedule',   'key' => 'shifts',        'roles' => ['admin', 'manager', 'supervisor']],
+    ['href' => '/cabs',                    'icon' => 'airport_shuttle','label' => 'Office Cab',       'key' => 'cabs',          'roles' => ['admin']],
     ['href' => '/acceptance',              'icon' => 'verified',       'label' => 'Acceptance',       'key' => 'acceptance',    'roles' => ['admin', 'manager', 'supervisor']],
     ['href' => '/transactions',             'icon' => 'payments',       'label' => 'Transactions',     'key' => 'transactions',  'roles' => ['admin', 'manager', 'supervisor']],
     ['href' => '/reminders',               'icon' => 'notifications_active', 'label' => 'Reminders',  'key' => 'reminders',     'roles' => ['admin', 'manager']],

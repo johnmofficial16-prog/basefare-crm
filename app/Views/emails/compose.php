@@ -3,12 +3,13 @@
  * Customer Emails — Compose (AI draft → preview/edit → submit).
  *
  * @var string $role
- * @var bool   $canApprove    Manager/admin: submit sends immediately.
+ * @var bool   $sendsDirect   Manager/admin: submit sends immediately.
  * @var bool   $aiConfigured
  */
 $activePage = 'emails';
 $csrf = $_SESSION['csrf_token'] ?? '';
-$submitLabel = $canApprove ? 'Approve &amp; Send' : 'Submit for Approval';
+$submitLabel = $sendsDirect ? 'Approve &amp; Send' : 'Submit for Approval';
+$approverLabel = ($role ?? '') === 'supervisor' ? 'A manager or admin checks it' : 'Your team leader, a manager or an admin checks it';
 ?>
 <!DOCTYPE html>
 <html class="light" lang="en">
@@ -147,13 +148,13 @@ tailwind.config = { darkMode: "class", theme: { extend: {
 
         <button type="submit" id="submitBtn"
                 class="w-full inline-flex items-center justify-center gap-2 px-4 py-3 bg-primary text-white font-extrabold rounded-xl hover:bg-primary-500 shadow-lg shadow-primary/20 transition-all text-sm">
-          <span class="material-symbols-outlined text-base"><?= $canApprove ? 'send' : 'schedule_send' ?></span>
+          <span class="material-symbols-outlined text-base"><?= $sendsDirect ? 'send' : 'schedule_send' ?></span>
           <?= $submitLabel ?>
         </button>
         <p class="text-[11px] text-center text-slate-400">
-          <?= $canApprove
+          <?= $sendsDirect
               ? 'This will be sent to the customer immediately.'
-              : 'This will be queued for manager approval before it reaches the customer.' ?>
+              : $approverLabel . ' before it reaches the customer.' ?>
         </p>
       </div>
     </div>

@@ -32,9 +32,19 @@ unset($_SESSION['flash_error'], $_SESSION['flash_success'], $_SESSION['flash_inf
 
 $currentState = $stateInfo['state'] ?? AttendanceService::STATE_NOT_CLOCKED_IN;
 
+// "Clocked in successfully" is left over from the start of the shift if no page showed it
+if ($currentState === AttendanceService::STATE_CLOCKED_OUT) $flashSuccess = null;
+
+// Team leaders can clock themselves in at any time, with or without a shift, and
+// again after clocking out (same rule as AttendanceService::attemptClockIn).
+$ownClock   = ($_SESSION['role'] ?? '') === \App\Models\User::ROLE_SUPERVISOR;
+$canClockIn = $ownClock
+    ? in_array($currentState, [AttendanceService::STATE_NOT_CLOCKED_IN, AttendanceService::STATE_CLOCKED_OUT], true)
+    : ($currentState === AttendanceService::STATE_NOT_CLOCKED_IN && $shiftLabel);
+
 // G3: Check if admin denied the override today so we can show the reason to agent
 $denialReason = null;
-if ($currentState === AttendanceService::STATE_NOT_CLOCKED_IN) {
+if ($currentState === AttendanceService::STATE_NOT_CLOCKED_IN && !$ownClock) {
     $denial = AttendanceOverride::where('agent_id', $userId)
         ->where('shift_date', date('Y-m-d'))
         ->where('override_type', AttendanceOverride::TYPE_DENIAL)
@@ -143,11 +153,17 @@ tailwind.config = {
       <span class="material-symbols-outlined text-sm align-[-3px]">schedule</span>
       Your shift: <?= htmlspecialchars($shiftLabel) ?>
     </div>
+    <?php elseif ($ownClock): ?>
+    <p class="text-on-surface-variant mb-8">Hello, <strong class="text-on-surface"><?= htmlspecialchars($userName) ?></strong>! Clock in when you are ready to start.</p>
     <?php else: ?>
     <div class="mb-8 p-4 bg-gray-100 text-gray-600 rounded-xl text-sm font-semibold">
       <span class="material-symbols-outlined text-sm align-[-3px]">event_busy</span>
       You are not scheduled today. Contact your admin.
     </div>
+    <?php endif; ?>
+  <?php elseif ($currentState === AttendanceService::STATE_CLOCKED_OUT && $ownClock): ?>
+    <?php if (!$flashInfo): ?>
+    <p class="text-on-surface-variant mb-8">You are clocked out, <strong class="text-on-surface"><?= htmlspecialchars($userName) ?></strong>. Clock in again if you are still working.</p>
     <?php endif; ?>
   <?php elseif ($currentState === AttendanceService::STATE_CLOCKED_OUT): ?>
     <div class="mb-8 p-4 bg-gray-100 text-gray-600 rounded-xl text-sm font-semibold">
@@ -157,7 +173,7 @@ tailwind.config = {
   <?php endif; ?>
 
   <!-- Clock In Button -->
-  <?php if ($currentState === AttendanceService::STATE_NOT_CLOCKED_IN && $shiftLabel): ?>
+  <?php if ($canClockIn): ?>
   <form method="POST" action="/clock-in" id="clockInForm">
     <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
     <button type="submit" id="clockInBtn" onclick="this.disabled=true;this.textContent='CLOCKING IN...';document.getElementById('clockInForm').submit();" class="w-48 h-48 rounded-full bg-gradient-to-br from-primary to-primary-container text-white font-headline font-extrabold text-xl shadow-2xl shadow-primary/30 hover:opacity-90 active:scale-95 transition-all pulse-glow mx-auto flex items-center justify-center">

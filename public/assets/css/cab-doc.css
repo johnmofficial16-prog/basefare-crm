@@ -1,0 +1,63 @@
+/* The printed cab bill. Fixed paper colours on purpose: it looks the same in dark mode, on paper and in the PDF. */
+.cabdoc { width: 760px; margin: 0 auto; background: #ffffff; color: #1f2937; font-family: 'Inter', 'Segoe UI', Arial, sans-serif; font-size: 13px; line-height: 1.5; padding: 44px 46px 36px; position: relative; box-sizing: border-box; box-shadow: 0 2px 4px rgb(20 33 61 / .06), 0 18px 44px -18px rgb(20 33 61 / .28); overflow: hidden; }
+.cabdoc * { box-sizing: border-box; }
+.cabdoc::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 7px; background: #14213d; border-bottom: 2px solid #b8923f; }
+.cabdoc .serif { font-family: 'Source Serif 4', Georgia, 'Times New Roman', serif; }
+.cabdoc .top { display: flex; justify-content: space-between; gap: 28px; align-items: flex-start; }
+.cabdoc .from { display: flex; gap: 16px; align-items: flex-start; max-width: 452px; }
+.cabdoc .from img { width: 84px; height: auto; display: block; }
+.cabdoc .from .name { font-size: 21px; line-height: 1.22; font-weight: 700; color: #14213d; letter-spacing: -.01em; margin: 0 0 5px; }
+.cabdoc .from p { margin: 0; font-size: 12px; color: #4b5563; line-height: 1.5; }
+.cabdoc .kind { text-align: right; flex: none; }
+.cabdoc .kind .t { font-size: 25px; font-weight: 600; color: #14213d; line-height: 1.15; white-space: nowrap; }
+.cabdoc .kind .n { font-size: 13px; color: #4b5563; margin-top: 7px; white-space: nowrap; }
+.cabdoc .kind .n b { color: #1f2937; }
+.cabdoc .meta { display: grid; grid-template-columns: 1.5fr 1fr .9fr; border: 1px solid #e5e0d4; border-radius: 10px; margin: 24px 0 22px; background: #fbfaf6; }
+.cabdoc .meta > div { padding: 13px 16px; border-left: 1px solid #e5e0d4; min-width: 0; overflow-wrap: anywhere; }
+.cabdoc .meta > div:first-child { border-left: 0; }
+.cabdoc .lab { font-size: 12px; color: #6b7280; margin: 0 0 3px; }
+.cabdoc .meta b { font-size: 14px; color: #14213d; font-weight: 600; display: block; line-height: 1.35; }
+.cabdoc .meta small { font-size: 12px; color: #4b5563; display: block; margin-top: 2px; line-height: 1.45; }
+.cabdoc .meta .big { font-size: 21px; font-weight: 700; white-space: nowrap; }
+.cabdoc table { width: 100%; border-collapse: collapse; }
+.cabdoc .lines thead tr { background: #14213d; }   /* on the row, not each cell: cells leave hairlines in a PDF */
+.cabdoc .lines th { text-align: left; font-size: 12px; font-weight: 600; color: #ffffff; padding: 9px 12px; }
+.cabdoc .lines td { padding: 9px 12px; border-bottom: 1px solid #ece8dd; font-size: 13px; vertical-align: top; }
+.cabdoc .lines td small { display: block; color: #6b7280; font-size: 12px; }
+.cabdoc .r { text-align: right !important; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cabdoc .sum { display: flex; justify-content: space-between; gap: 30px; margin-top: 14px; align-items: flex-start; break-inside: avoid; page-break-inside: avoid; }
+.cabdoc .sum .words { flex: 1; font-size: 13px; color: #374151; padding: 4px 12px; }
+.cabdoc .sum .box { width: 290px; }
+.cabdoc .sum .box div { display: flex; justify-content: space-between; gap: 16px; padding: 5px 12px; font-size: 13px; }
+.cabdoc .sum .box div span:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cabdoc .sum .box .tot { border-top: 2px solid #14213d; margin-top: 6px; padding-top: 10px; font-size: 18px; font-weight: 700; color: #14213d; }
+.cabdoc h3 { font-family: 'Source Serif 4', Georgia, serif; font-size: 15px; font-weight: 600; color: #14213d; margin: 26px 0 8px; }
+.cabdoc .came { break-inside: avoid; page-break-inside: avoid; }
+.cabdoc .grid { display: table; table-layout: fixed; }
+.cabdoc .grid th { font-size: 10px; font-weight: 600; color: #6b7280; padding: 3px 0; text-align: center; line-height: 1.25; border-bottom: 1px solid #e5e0d4; }
+.cabdoc .grid th i { font-style: normal; font-weight: 400; display: block; }
+.cabdoc .grid th.w, .cabdoc .grid td.w { width: 122px; text-align: left; font-size: 11px; color: #1f2937; font-weight: 500; padding: 4px 6px 4px 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cabdoc .grid td { padding: 2px 1px; text-align: center; border-bottom: 1px solid #f1eee6; }
+.cabdoc .mk { display: block; height: 17px; line-height: 17px; border-radius: 4px; font-size: 10px; font-weight: 700; color: #9ca3af; }
+.cabdoc .mk.both { background: #14213d; color: #ffffff; }
+.cabdoc .mk.pickup, .cabdoc .mk.drop { background: #f3e6c4; color: #6b4e10; }
+.cabdoc .key { font-size: 11px; color: #6b7280; margin: 8px 0 0; }
+.cabdoc .foot { display: flex; justify-content: space-between; gap: 30px; margin-top: 26px; align-items: flex-end; break-inside: avoid; page-break-inside: avoid; }
+.cabdoc .foot .l { max-width: 420px; font-size: 12px; color: #374151; }
+.cabdoc .foot .l p { margin: 0 0 8px; white-space: pre-line; overflow-wrap: anywhere; }
+.cabdoc .foot .sign { position: relative; width: 262px; text-align: center; font-size: 12px; color: #4b5563; flex: none; }
+.cabdoc .foot .sign::before { content: ''; display: block; border-top: 1px solid #9ca3af; margin: 52px 0 6px; }
+.cabdoc .stamp { position: absolute; left: 36px; bottom: 34px; width: 190px; transform: rotate(-7deg); border: 3px solid #1f7a4d; color: #1f7a4d; border-radius: 10px; padding: 2px 8px 4px; font-size: 22px; line-height: 1.3; font-weight: 800; letter-spacing: .06em; text-align: center; }
+.cabdoc .stamp small { display: block; font-size: 11px; font-weight: 600; letter-spacing: 0; }
+.cabdoc .void { position: absolute; left: 0; right: 0; top: 330px; text-align: center; transform: rotate(-24deg); font-size: 104px; line-height: 1; font-weight: 800; letter-spacing: .05em; color: #a33a3a; opacity: .16; pointer-events: none; }
+.cabdoc tr { break-inside: avoid; page-break-inside: avoid; }
+
+@media print {
+  /* No page margin: that is where the browser prints the web address and date. The bill has its own. */
+  @page { size: A4 portrait; margin: 0; }
+  html.cab-printing, html.cab-printing body { background: #fff !important; margin: 0 !important; padding: 0 !important; min-height: 0 !important; }
+  html.cab-printing body > *:not(#cab-print) { display: none !important; }
+  html.cab-printing #cab-print { display: block !important; }
+  .cabdoc { width: 100% !important; box-shadow: none !important; min-width: 0 !important; max-width: none !important; padding: 15mm 13mm 12mm !important; overflow: visible; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  .cabdoc, .cabdoc * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+}

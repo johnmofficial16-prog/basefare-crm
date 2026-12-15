@@ -19,6 +19,16 @@ if (str_starts_with($__path, '/call-logs')) {
     $activePage = 'my_attendance';
 }
 
+// Emails their agents have written that are waiting for them to approve
+$__mailWaiting = 0;
+try {
+    if ($__me = \App\Models\User::find((int) ($_SESSION['user_id'] ?? 0))) {
+        $__mailWaiting = (new \App\Services\CustomerEmailService())->waitingFor($__me)->count();
+    }
+} catch (\Throwable $e) {
+    error_log('[supervisor_sidebar] email count: ' . $e->getMessage());
+}
+
 $navItems = [
     ['href' => '/dashboard',                'icon' => 'dashboard',       'label' => 'Dashboard',        'key' => 'dashboard'],
     ['href' => '/kra',                      'icon' => 'trending_up',     'label' => 'My KRA',           'key' => 'kra'],
@@ -33,7 +43,7 @@ $navItems = [
     ['href' => '/acceptance',               'icon' => 'verified',        'label' => 'Acceptance',       'key' => 'acceptance'],
     ['href' => '/etickets',                 'icon' => 'airplane_ticket', 'label' => 'E-Tickets',        'key' => 'etickets'],
     ['href' => '/vouchers',                 'icon' => 'local_activity',  'label' => 'Vouchers',         'key' => 'vouchers'],
-    ['href' => '/emails',                   'icon' => 'forward_to_inbox','label' => 'Customer Emails',  'key' => 'emails'],
+    ['href' => '/emails',                   'icon' => 'forward_to_inbox','label' => 'Customer Emails',  'key' => 'emails', 'badge' => $__mailWaiting, 'badge_label' => 'waiting for your approval'],
     ['href' => '/invoices',                 'icon' => 'request_quote',   'label' => 'Invoices',         'key' => 'invoices'],
     ['href' => '/attendance/my',            'icon' => 'calendar_month',  'label' => 'My Attendance',    'key' => 'my_attendance'],
 ];
@@ -66,7 +76,7 @@ array_splice($navItems, 2, 0, [['href' => '#notepad', 'icon' => 'edit_note', 'la
            : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900' ?>">
       <span class="material-symbols-outlined text-[20px]<?= $activePage === $item['key'] ? ' text-primary' : '' ?>"><?= $item['icon'] ?></span>
       <?= $item['label'] ?>
-      <?php if (!empty($item['badge'])): ?><span class="ml-auto min-w-[22px] h-[22px] px-1.5 rounded-full bg-rose-600 text-white text-[12px] font-bold flex items-center justify-center" aria-label="<?= (int) $item['badge'] ?> unread"><?= (int) $item['badge'] ?></span><?php endif; ?>
+      <?php if (!empty($item['badge'])): ?><span class="ml-auto min-w-[22px] h-[22px] px-1.5 rounded-full bg-rose-600 text-white text-[12px] font-bold flex items-center justify-center" aria-label="<?= (int) $item['badge'] ?> <?= $item['badge_label'] ?? 'unread' ?>"><?= (int) $item['badge'] ?></span><?php endif; ?>
     </a>
     <?php endforeach; ?>
   </nav>

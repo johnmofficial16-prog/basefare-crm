@@ -150,6 +150,22 @@ class AttendanceService
         $today = date('Y-m-d');
         $shift = $this->shiftService->getAgentShiftForDate($userId, $today);
 
+        // Team leaders start their own day like managers do (John, 15 Dec 2026): no
+        // shift needed, never blocked as too early or too late, no approval. If they
+        // do have a shift today, its times and any lateness are still recorded.
+        if ($user->role === User::ROLE_SUPERVISOR) {
+            if (!$shift) {
+                // No set hours. Start and end are the same time of day, which is how a
+                // 24-hour window is already stored: the auto clock-out job then waits a
+                // full day before treating the session as forgotten.
+                $from = date('H:i:00');
+                return $this->createSession($userId, $from, $from, 0, $ip, $userAgent);
+            }
+            $lateSecs = time() - strtotime($today . ' ' . $shift->shift_start);
+            return $this->createSession($userId, $shift->shift_start, $shift->shift_end,
+                $lateSecs > 0 ? (int) round($lateSecs / 60) : 0, $ip, $userAgent);
+        }
+
         if (!$shift) {
             // Check for an override that allows login without a shift
             $override = AttendanceOverride::where('agent_id', $userId)
@@ -266,8 +282,9 @@ class AttendanceService
             ]);
 
             // P2 #26 — Detect early departure (overnight-shift aware)
+            // A 24-hour window (start = end) has no finishing time to leave before.
             $earlyNote = '';
-            if ($session->scheduled_end) {
+            if ($session->scheduled_end && $session->scheduled_end !== $session->scheduled_start) {
                 $clockInDate    = date('Y-m-d', $clockInTs);
                 $scheduledEndTs = strtotime($clockInDate . ' ' . $session->scheduled_end);
                 // If shift crosses midnight (overnight), shift end is on the next day

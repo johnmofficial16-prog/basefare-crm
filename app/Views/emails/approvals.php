@@ -1,6 +1,6 @@
 <?php
 /**
- * Customer Emails — Approval queue (manager/admin).
+ * Customer Emails — Approval queue (admin: everyone's; manager and team leader: their team's).
  *
  * @var \Illuminate\Support\Collection $messages  pending CustomerEmailMessage[] (with thread, author)
  * @var string $role
@@ -38,6 +38,10 @@ tailwind.config = { darkMode: "class", theme: { extend: {
       <span class="material-symbols-outlined text-2xl">rule</span> Email Approvals
     </h1>
   </div>
+
+  <?php if (!empty($_SESSION['flash_error'])): ?>
+    <div class="mb-4 px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-semibold" role="alert"><?= htmlspecialchars($_SESSION['flash_error']) ?></div>
+  <?php unset($_SESSION['flash_error']); endif; ?>
 
   <?php if (count($messages) === 0): ?>
     <div class="bg-white border border-slate-200 rounded-xl p-12 text-center text-slate-400">
