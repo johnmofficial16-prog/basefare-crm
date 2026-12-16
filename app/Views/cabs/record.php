@@ -32,6 +32,9 @@ $live = array_filter($cabs, fn($c) => $c->active);
     <a href="/cabs/cab/new" class="cab-btn go"><span class="material-symbols-outlined">add</span> Add the cab</a>
   </div>
 <?php else: ?>
+  <?php if ($vendorWaits = \App\Services\CabVendors::pending()): ?>
+  <div class="cab-msg note"><span class="material-symbols-outlined">storefront</span><span><?= $vendorWaits === 1 ? '1 thing' : $vendorWaits . ' things' ?> from the cab vendor <?= $vendorWaits === 1 ? 'needs' : 'need' ?> you. <a class="cab-link" href="/cabs/vendor">Open</a></span></div>
+  <?php endif; ?>
   <?php if (count($live) > 1 || !$cab->active): ?>
   <nav class="cab-chips" aria-label="Choose a cab">
     <?php foreach ($cabs as $c): if (!$c->active && (int) $c->id !== (int) $cab->id) continue; ?>

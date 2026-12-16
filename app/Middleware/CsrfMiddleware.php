@@ -43,6 +43,14 @@ class CsrfMiddleware
             return $handler->handle($request);
         }
 
+        // Exempt: the cab app for the vendor and the staff (/ride). It has its own sign-in and no
+        // CRM session, and RideController refuses every call without the header X-Ride, which
+        // another website can't add to a request.
+        $path = $request->getUri()->getPath();
+        if ($path === '/ride' || str_starts_with($path, '/ride/')) {
+            return $handler->handle($request);
+        }
+
         // 2. Only validate on state-changing methods
         $method = strtoupper($request->getMethod());
         if (in_array($method, ['POST', 'PUT', 'DELETE', 'PATCH'])) {

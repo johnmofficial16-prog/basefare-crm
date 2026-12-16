@@ -4,6 +4,7 @@ namespace App\Controllers;
 
 use App\Services\CabRecord;
 use App\Services\CabService;
+use App\Services\CabVendors;
 use Illuminate\Database\Capsule\Manager as DB;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
@@ -29,8 +30,8 @@ use Psr\Http\Message\ServerRequestInterface as Request;
  */
 class CabController
 {
-    private CabService $svc;
-    private CabRecord $rec;
+    protected CabService $svc;
+    protected CabRecord $rec;
 
     private const REASON = [
         'late'    => 'Filled in after the day had closed.',
@@ -39,6 +40,7 @@ class CabController
         'early'   => 'Filled in well before the cab was due.',
         'offday'  => 'The cab ran on a day off.',
         'holiday' => 'The cab ran on a holiday.',
+        'nocab'   => 'The vendor told staff there was no cab that day.',
         'nostaff' => 'Nobody on the cab list clocked in that day.',
     ];
 
@@ -51,18 +53,18 @@ class CabController
         $this->rec = $this->svc->record();
     }
 
-    private function uid(): int
+    protected function uid(): int
     {
         return (int) ($_SESSION['user_id'] ?? 0);
     }
 
-    private static function allowed(): bool
+    protected static function allowed(): bool
     {
         return in_array($_SESSION['role'] ?? '', CabService::ROLES, true);
     }
 
     /** The route already limits this to admins and managers; checked again here so a routing slip can't open it. */
-    private function denied(Response $response): ?Response
+    protected function denied(Response $response): ?Response
     {
         if (!self::allowed()) {
             $response->getBody()->write('403 Forbidden');
@@ -71,7 +73,7 @@ class CabController
         return CabService::ready() ? null : $this->view($response, 'not_ready.php', ['tab' => 'days']);
     }
 
-    private function view(Response $response, string $__view, array $__data): Response
+    protected function view(Response $response, string $__view, array $__data): Response
     {
         $__data += ['svc' => $this->svc, 'csrf' => $_SESSION['csrf_token'] ?? '', 'flash' => $_SESSION['cab_flash'] ?? null];
         unset($_SESSION['cab_flash']);
@@ -93,7 +95,7 @@ class CabController
         return $response->withHeader('Content-Type', 'application/json')->withHeader('Cache-Control', 'no-store')->withStatus($status);
     }
 
-    private function go(Response $response, string $to, ?string $ok = null, ?string $bad = null): Response
+    protected function go(Response $response, string $to, ?string $ok = null, ?string $bad = null): Response
     {
         if ($ok !== null || $bad !== null) {
             $_SESSION['cab_flash'] = ['ok' => $ok, 'bad' => $bad];
@@ -108,13 +110,13 @@ class CabController
         return is_array($b) ? $b : [];
     }
 
-    private static function str(mixed $v): string
+    protected static function str(mixed $v): string
     {
         return is_scalar($v) ? (string) $v : '';
     }
 
     /** Form input with everything as text, except the list of weekdays. */
-    private static function form(Request $request): array
+    protected static function form(Request $request): array
     {
         $b = self::body($request);
         $off = array_map([self::class, 'str'], is_array($b['off_days'] ?? null) ? $b['off_days'] : []);
@@ -352,7 +354,7 @@ class CabController
     public function users(Request $request, Response $response): Response
     {
         if ($r = $this->denied($response)) return $r;
-        return $this->view($response, 'users.php', ['tab' => 'users', 'users' => $this->svc->allUsers(), 'cabs' => $this->svc->cabs()]);
+        return $this->view($response, 'users.php', ['tab' => 'users', 'users' => $this->svc->allUsers(), 'cabs' => $this->svc->cabs(), 'logins' => CabVendors::ready() ? DB::table('cab_logins')->where('kind', 'staff')->get()->keyBy('ref_id')->all() : null]);
     }
 
     public function userForm(Request $request, Response $response, array $args): Response
@@ -383,6 +385,7 @@ class CabController
             return $this->showUserForm($response, $user, $b, $e->getMessage())->withStatus(422);
         }
         $name = ($b['name'] ?? '') !== '' ? $b['name'] : 'Cab user';
+        unset($_SESSION['cab_waiting']);
         if ($id === null && !empty($b['another'])) return $this->go($response, '/cabs/users/new', $name . ' added. Add the next person.');
         return $this->go($response, '/cabs/users', $id === null ? $name . ' added.' : 'Changes saved.');
     }
@@ -413,7 +416,11 @@ class CabController
         [$start, $end] = CabService::month($q['month'] ?? '');
         // Open with a bill that can be made: from the first rate, to the last day that is over
         $last = min($end, date('Y-m-d'));
-        if ($cab) {
+        $from = CabService::date($q['from'] ?? '');
+        $to   = CabService::date($q['to'] ?? '');
+        if ($cab && $from && $to && $from <= $to && $to <= date('Y-m-d')) {
+            [$start, $last] = [$from, $to];   // the Vendor page knows exactly which days are still to bill
+        } elseif ($cab) {
             $first = $this->rec->plans((int) $cab->id)[0]->from_date ?? $start;
             if ($first > $start && $first <= $last) $start = $first;
             foreach (array_reverse($this->rec->days($cab, $start, $last), true) as $d => $x) {

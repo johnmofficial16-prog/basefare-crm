@@ -31,11 +31,11 @@ function formatDetailsJSON(?string $json): string {
     $html = '<ul class="mt-1.5 space-y-1">';
     foreach ($arr as $k => $v) {
         if (is_array($v)) {
-            $v = json_encode($v); // stringify inner arrays
+            $v = htmlspecialchars((string) json_encode($v, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'); // a list can hold text someone typed
         } else {
-            $v = htmlspecialchars((string) $v);
+            $v = htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
         }
-        $k = htmlspecialchars($k);
+        $k = htmlspecialchars((string) $k, ENT_QUOTES, 'UTF-8');
         $html .= "<li class='text-[10px] bg-slate-100 rounded px-1.5 py-0.5 inline-block mr-1 mb-1 border border-slate-200'><span class='text-slate-500 font-medium'>{$k}:</span> <span class='text-slate-700 font-mono'>{$v}</span></li>";
     }
     $html .= '</ul>';

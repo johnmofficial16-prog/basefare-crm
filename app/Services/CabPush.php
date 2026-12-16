@@ -100,6 +100,48 @@ class CabPush
         return openssl_sign($body, $der, $keys['pem'], OPENSSL_ALGO_SHA256) ? "vapid t={$body}." . self::b64(self::rawSignature($der)) . ", k={$keys['public']}" : null;
     }
 
+    /**
+     * Many at once, so a breakdown reaches everyone in the time of the slowest one.
+     * @param array<int, string> $endpoints key => address
+     * @return array<int, int> key => answer, as in send()
+     */
+    public static function sendAll(array $endpoints): array
+    {
+        $out = $calls = [];
+        try {
+            $multi = $endpoints ? curl_multi_init() : null;
+            foreach ($endpoints as $k => $endpoint) {
+                $out[$k] = 0;
+                if (!self::allowed($endpoint) || !($auth = self::authorization($endpoint))) {
+                    continue;
+                }
+                $calls[$k] = self::call($endpoint, $auth);
+                curl_multi_add_handle($multi, $calls[$k]);
+            }
+            for ($busy = count($calls), $until = microtime(true) + 8; $busy > 0 && microtime(true) < $until;) {
+                curl_multi_exec($multi, $busy);
+                if ($busy > 0) {
+                    curl_multi_select($multi, 0.5);
+                }
+            }
+            foreach ($calls as $k => $c) {
+                $out[$k] = (int) curl_getinfo($c, CURLINFO_RESPONSE_CODE);
+                curl_multi_remove_handle($multi, $c);
+            }
+        } catch (\Throwable $e) {
+            error_log('[cab push] ' . $e->getMessage());
+        }
+        return $out;
+    }
+
+    private static function call(string $endpoint, string $auth): \CurlHandle
+    {
+        $c = curl_init($endpoint);
+        curl_setopt_array($c, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => '', CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 6, CURLOPT_CONNECTTIMEOUT => 4,
+            CURLOPT_FOLLOWLOCATION => false, CURLOPT_HTTPHEADER => ["Authorization: {$auth}", 'TTL: 7200', 'Urgency: high', 'Content-Length: 0']]);
+        return $c;
+    }
+
     /** @return int the push service's answer (201 = accepted, 404/410 = that phone is gone), 0 if it couldn't be sent */
     public static function send(string $endpoint): int
     {
@@ -107,9 +149,7 @@ class CabPush
             if (!self::allowed($endpoint) || !($auth = self::authorization($endpoint))) {
                 return 0;
             }
-            $c = curl_init($endpoint);
-            curl_setopt_array($c, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => '', CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 6, CURLOPT_CONNECTTIMEOUT => 4,
-                CURLOPT_FOLLOWLOCATION => false, CURLOPT_HTTPHEADER => ["Authorization: {$auth}", 'TTL: 7200', 'Urgency: high', 'Content-Length: 0']]);
+            $c = self::call($endpoint, $auth);
             curl_exec($c);
             $code = (int) curl_getinfo($c, CURLINFO_RESPONSE_CODE);
             curl_close($c);

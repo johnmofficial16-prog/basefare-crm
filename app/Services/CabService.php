@@ -27,7 +27,7 @@ class CabService
     /** Who can open Office Cab. The routes, the pages, the sidebar and the alerts all use this list. */
     public const ROLES = [User::ROLE_ADMIN, User::ROLE_MANAGER];
 
-    public const PAID_HOW = ['Cash', 'UPI', 'Bank transfer', 'Cheque'];
+    public const PAID_HOW = ['G-Pay', 'NEFT', 'UPI', 'Bank transfer', 'Cash', 'Cheque'];
 
     private const MAX_RATE   = 100000;
     private const MAX_EXTRAS = 10;
@@ -283,7 +283,7 @@ class CabService
             $used = DB::table('cab_runs')->where('cab_id', $id)->exists() || DB::table('cab_invoices')->where('cab_id', $id)->exists()
                 || DB::table('cab_user_terms')->where('cab_id', $id)->exists() || DB::table('cab_users')->where('cab_id', $id)->exists();
             if (!$used) {
-                foreach (['cab_plans', 'cab_calendar', 'cab_drivers', 'cab_alerts'] as $t) {
+                foreach (array_merge(['cab_plans', 'cab_calendar', 'cab_drivers', 'cab_alerts'], CabVendors::ready() ? ['cab_vendor_spans'] : []) as $t) {
                     DB::table($t)->where('cab_id', $id)->delete();
                 }
                 DB::table('cabs')->where('id', $id)->delete();
@@ -338,6 +338,8 @@ class CabService
         $row = ['user_id' => $userId, 'name' => self::text($in['name'] ?? '', 120), 'area' => self::text($in['area'] ?? '', 120),
             'phone' => self::text($in['phone'] ?? '', 40), 'cab_id' => (int) ($in['cab_id'] ?? 0) ?: null];
         $ends = trim((string) ($in['ends_on'] ?? ''));
+        $starts = trim((string) ($in['starts_on'] ?? ''));
+        $first  = $starts === '' ? date('Y-m-d') : self::date($starts);
         $row['ends_on'] = $ends === '' ? null : self::date($ends);
         if ($row['name'] === '') {
             throw new \DomainException("Enter the person's name.");
@@ -345,7 +347,11 @@ class CabService
         if ($ends !== '' && $row['ends_on'] === null) {
             throw new \DomainException("Enter the last day as a real date, or leave it empty.");
         }
-        return $this->exclusive(function () use ($id, $row, $userId, $by) {
+        if ($id === null && ($first === null || $first > self::addDays(date('Y-m-d'), 92))) {
+            throw new \DomainException('Enter the first day as a real date in the next three months.');
+        }
+        $vendors = CabVendors::ready() ? new CabVendors($this) : null;
+        [$id, $asked] = $this->exclusive(function () use ($id, $row, $userId, $first, $vendors, $by) {
             $was = $id !== null ? $this->user($id) : null;
             if ($id !== null && !$was) {
                 throw new \DomainException('That cab user was not found.');
@@ -353,7 +359,7 @@ class CabService
             if ($row['cab_id'] === null || !$this->cab($row['cab_id'])) {
                 throw new \DomainException('Choose the cab they use.');
             }
-            if ($row['ends_on'] !== null && $row['ends_on'] < ($was->starts_on ?? date('Y-m-d'))) {
+            if ($row['ends_on'] !== null && $row['ends_on'] < ($was->starts_on ?? $first)) {
                 throw new \DomainException('The last day is before they started using the cab.');
             }
             if ($userId !== null) {
@@ -367,15 +373,42 @@ class CabService
                 }
             }
             $now = date('Y-m-d H:i:s');
+            $asked = $vendors && $this->vendorMustAnswer($was, $row['cab_id'], $vendors);
+            if ($asked) {
+                $row += ['vendor_state' => 'ask', 'vendor_note' => ''];
+            } elseif ($vendors && $was && (int) $was->cab_id !== $row['cab_id']) {
+                $row += ['vendor_state' => 'ok', 'vendor_note' => ''];   // an answer about another cab says nothing about this one
+            }
+            if ($vendors && $was && CabLogin::phoneKey($was->phone) !== CabLogin::phoneKey($row['phone'])) {
+                CabLogin::end('staff', $id);   // they sign in with their number, so another number needs a new link
+            }
             if ($id === null) {
-                $id = (int) DB::table('cab_users')->insertGetId($row + ['starts_on' => date('Y-m-d'), 'created_by' => $by ?: null, 'created_at' => $now, 'updated_at' => $now]);
+                $id = (int) DB::table('cab_users')->insertGetId($row + ['starts_on' => $first, 'created_by' => $by ?: null, 'created_at' => $now, 'updated_at' => $now]);
                 $this->log($by, 'cab_user_added', 'cab_users', $id, $row);
             } else {
                 DB::table('cab_users')->where('id', $id)->update($row + ['updated_at' => $now]);
                 $this->log($by, 'cab_user_updated', 'cab_users', $id, $row);
             }
-            return $id;
+            return [$id, $asked];
         });
+        if ($asked) {
+            $vendors->askAbout($this->user($id));
+        }
+        return $id;
+    }
+
+    /** New on a vendor's cab, or moved to another vendor's: they say whether there is a seat. */
+    private function vendorMustAnswer(?object $was, int $cabId, CabVendors $vendors): bool
+    {
+        if ($was && (int) $was->cab_id === $cabId) {
+            return false;
+        }
+        $cab  = $this->cab($cabId);
+        $from = $was && $was->cab_id ? $this->cab((int) $was->cab_id) : null;
+        if ($was) {
+            DB::table('cab_charge_asks')->where('cab_user_id', $was->id)->where('state', 'pending')->update(['state' => 'dropped', 'decided_at' => date('Y-m-d H:i:s')]);
+        }
+        return $vendors->startState($cab) === 'ask' && !($from && (int) ($from->vendor_id ?? 0) === (int) $cab->vendor_id && $was->vendor_state === 'ok');
     }
 
     public function deleteUser(int $id, int $by): void
@@ -383,6 +416,11 @@ class CabService
         $this->exclusive(function () use ($id, $by) {
             $user = $this->user($id);
             if ($user) {
+                if (CabVendors::ready()) {
+                    CabLogin::end('staff', $id);
+                    DB::table('cab_cancels')->where('cab_user_id', $id)->delete();
+                    DB::table('cab_charge_asks')->where('cab_user_id', $id)->where('state', 'pending')->update(['state' => 'dropped', 'decided_by' => $by ?: null, 'decided_at' => date('Y-m-d H:i:s')]);
+                }
                 DB::table('cab_users')->where('id', $id)->delete();
                 $this->log($by, 'cab_user_removed', 'cab_users', $id, ['name' => $user->name]);
             }
@@ -483,6 +521,9 @@ class CabService
         if ($hit = $this->locks($cabId, $start, $end)[0] ?? null) {
             throw new \DomainException('This cab is already billed for ' . self::periodLabel($hit->period_start, $hit->period_end)
                 . " on {$hit->invoice_no}. Choose days after that, or cancel that bill first.");
+        }
+        if ($turn = CabVendors::changedHands($cabId, $start, $end)) {
+            throw new \DomainException('This cab went to another vendor on ' . self::nice($turn) . '. Make one bill up to ' . self::nice(self::addDays($turn, -1), 'j F') . ' and another from ' . self::nice($turn, 'j F') . '.');
         }
         $days = $this->record()->days($cab, $start, $end);
         if ($days[$start]['state'] === 'before') {
@@ -634,6 +675,7 @@ class CabService
             throw new \DomainException('Choose how it was paid.');
         }
         $this->move($id, 'unpaid', ['status' => 'paid', 'paid_on' => $on, 'paid_how' => $how, 'paid_ref' => self::text($ref, 120)], $by, 'cab_invoice_paid');
+        (new CabVendors($this))->tellPaid($this->invoice($id));
     }
 
     public function markUnpaid(int $id, int $by): void

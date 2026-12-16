@@ -195,3 +195,16 @@ html[data-theme="dark"] .cab-toast { color: rgb(var(--bf-white)); }
   .cab-more.three { grid-template-columns: 1fr 1fr; } .cab-more.three label:nth-of-type(3) { grid-column: 1 / -1; }
 }
 @media (prefers-reduced-motion: reduce) { .cab-main *, .cab-dialog { transition: none !important; } }
+
+/* Vendor and cab users on a phone: each row becomes a block, so the buttons are in reach */
+input[type="file"].cab-in::file-selector-button { font: inherit; font-weight: 600; border: 0; border-radius: 8px; padding: 6px 12px; margin-right: 12px; cursor: pointer; background: rgb(var(--bf-slate-100)); color: rgb(var(--bf-on-surface)); }
+@media (max-width: 700px) {
+  .cab-table.stack thead { display: none; }
+  .cab-table.stack :is(tbody, tr, td) { display: block; }
+  .cab-table.stack tr { padding: 14px 18px; border-bottom: 1px solid rgb(var(--bf-slate-200)); }
+  .cab-table.stack tr:last-child { border-bottom: 0; }
+  .cab-table.stack td { border: 0; padding: 3px 0; white-space: normal !important; overflow-wrap: anywhere; display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 0 12px; align-items: start; }
+  .cab-table.stack td:first-child { display: block; font-size: 17px; font-weight: 700; padding-bottom: 5px; }
+  .cab-table.stack td[data-l]::before { content: attr(data-l); color: rgb(var(--bf-on-surface-variant)); grid-row: 1 / span 4; }
+  .cab-table.stack td[data-l] > * { grid-column: 2; justify-self: start; }
+}

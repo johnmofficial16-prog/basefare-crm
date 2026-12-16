@@ -15,6 +15,8 @@ use App\Controllers\AnalyticsController;
 use App\Controllers\ChargebackController;
 use App\Controllers\ReminderController;
 use App\Controllers\CabController;
+use App\Controllers\CabVendorController;
+use App\Controllers\RideController;
 use App\Controllers\DriverController;
 use App\Controllers\CallLogController;
 use App\Controllers\KraController;
@@ -188,10 +190,31 @@ $app->group('/cabs', function ($group) {
     $group->get('/invoices/{id:[0-9]+}',               [CabController::class, 'invoice']);
     $group->post('/invoices/{id:[0-9]+}/{action:paid|unpaid|cancel}', [CabController::class, 'invoiceAction']);
     $group->post('/company',                           [CabController::class, 'saveCompany']);
+    // The vendor, and sign-ins for the cab app at /ride
+    $group->get('/vendor',                             [CabVendorController::class, 'page']);
+    $group->post('/vendor/save',                       [CabVendorController::class, 'save']);
+    $group->post('/vendor/{id:[0-9]+}/{do:link|off|on|bank-yes|bank-no}', [CabVendorController::class, 'act']);
+    $group->post('/vendor/{id:[0-9]+}/file',           [CabVendorController::class, 'addFile']);
+    $group->post('/vendor/charge/{id:[0-9]+}/{do:yes|no}', [CabVendorController::class, 'charge']);
+    $group->get('/file/{id:[0-9]+}',                   [CabVendorController::class, 'file']);
+    $group->post('/file/{id:[0-9]+}/remove',           [CabVendorController::class, 'removeFile']);
+    $group->post('/users/logins',                      [CabVendorController::class, 'logins']);
+    $group->post('/users/{id:[0-9]+}/{do:link|end|ok|ask}', [CabVendorController::class, 'person']);
 })
 ->add(new AttendanceGateMiddleware())
 ->add(new IpRestrictionMiddleware())
 ->add(new AuthMiddleware(\App\Services\CabService::ROLES));
+
+// The cab app for the vendor and the staff who ride. Its own sign-in, outside the CRM login and
+// the office network on purpose: they open it on their phones. See RideController.
+$app->group('/ride', function ($group) {
+    $group->get('',                           [RideController::class, 'app']);
+    $group->get('/join/{link:[A-Za-z0-9_-]+}', [RideController::class, 'app']);
+    $group->get('/app.webmanifest',           [RideController::class, 'manifest']);
+    $group->map(['GET', 'POST'], '/api/{do:[a-z-]+}', [RideController::class, 'api']);
+    $group->post('/upload',                   [RideController::class, 'upload']);
+    $group->get('/file/{id:[0-9]+}',          [RideController::class, 'file']);
+});
 
 // The cab driver's phone app. Outside the CRM login and the office network on purpose:
 // the private link is the key, and it opens only that driver's own cab days.

@@ -146,7 +146,7 @@ class ErrorLogService
         }
         $method = $_SERVER['REQUEST_METHOD'] ?? '';
         // A cab driver's private link is a key: keep it out of the log (and out of anything that reads the log)
-        $uri    = preg_replace('#/driver/[^/?]+#', '/driver/***', (string) ($_SERVER['REQUEST_URI'] ?? ''));
+        $uri    = preg_replace(['#/driver/[^/?]+#', '#/ride/(join|file)/.*#'], ['/driver/***', '/ride/$1/***'], (string) ($_SERVER['REQUEST_URI'] ?? ''));
         $url    = trim($method . ' ' . $uri);
         return $url !== '' ? substr($url, 0, self::MAX_URL_LEN) : null;
     }

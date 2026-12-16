@@ -36,6 +36,7 @@ class CabRecord
     private const CLOSE_AFTER = 21600;
     private const REMIND_AFTER = 2700;
     private const MAX_PER_HOUR = 60;     // answers one driver can change in an hour
+    public const NO_CAB = 'nocab';   // kind in cab_alerts, and a reason to check a day
     private const FORCED       = 'runs'; // cab_calendar.name of a day an admin said runs although it would be off
 
     public const SHARE = ['full' => 1.0, 'half' => 0.5, 'none' => 0.0];
@@ -129,6 +130,27 @@ class CabRecord
             $this->svc->log($by, 'cab_plan_saved', 'cabs', $cabId, $row);
             return $row['from_date'];
         });
+    }
+
+    /**
+     * A new rate from a day on, with the times of $plan. Later plans that only repeated the old rate get it too;
+     * one with its own rate was planned on purpose and stays.
+     * Only call inside exclusive().
+     * @return string the day it starts: never before the cab's first rate
+     */
+    public function putRate(int $cabId, ?object $plan, string $from, float $rate, int $by): string
+    {
+        if (!$plan) {
+            throw new \DomainException('This cab has no rate and times yet. Add them first.');
+        }
+        $from = max($from, $plan->from_date);
+        $this->refuseBilled($cabId, $from, '2098-12-31');
+        $now = date('Y-m-d H:i:s');
+        DB::table('cab_plans')->updateOrInsert(['cab_id' => $cabId, 'from_date' => $from], ['rate' => $rate, 'pick_time' => $plan->pick_time, 'drop_time' => $plan->drop_time,
+            'drop_next_day' => $plan->drop_next_day, 'off_days' => $plan->off_days, 'created_by' => $by ?: null, 'created_at' => $now]);
+        DB::table('cab_plans')->where('cab_id', $cabId)->where('from_date', '>', $from)->where('rate', $plan->rate)->update(['rate' => $rate]);
+        $this->svc->log($by, 'cab_plan_saved', 'cabs', $cabId, ['from_date' => $from, 'rate' => $rate]);
+        return $from;
     }
 
     public function removePlan(int $cabId, int $planId, int $by): void
@@ -249,6 +271,13 @@ class CabRecord
             $out[$d] = $x;
         }
         $this->checkAgainstAttendance($id, $out, $now);
+        // The vendor told staff there was no cab that day, so a driver's "yes" is not enough
+        foreach (DB::table('cab_alerts')->where('cab_id', $id)->where('kind', self::NO_CAB)->whereBetween('day', [$start, $end])->pluck('day') as $d) {
+            if (in_array($out[$d]['status'], ['full', 'check'], true) && $out[$d]['lock'] === null && ($out[$d]['run']->pay ?? null) === null) {
+                $out[$d]['status']    = 'check';
+                $out[$d]['reasons'][] = self::NO_CAB;
+            }
+        }
         foreach ($out as &$x) {
             $x['share'] = self::SHARE[$x['status']] ?? 0.0;
         }
@@ -381,7 +410,7 @@ class CabRecord
         try {
             $kept = $_SESSION['cab_waiting'] ?? null;
             if (!is_array($kept) || $kept['at'] < time() - 120) {
-                $kept = ['at' => time(), 'n' => CabService::ready() ? (new CabService())->record()->waiting() : 0];
+                $kept = ['at' => time(), 'n' => CabService::ready() ? (new CabService())->record()->waiting() + CabVendors::pending() : 0];
                 $_SESSION['cab_waiting'] = $kept;
             }
             return (int) $kept['n'];
@@ -628,12 +657,21 @@ class CabRecord
             $row = match ($do) {
                 'link'  => self::newToken() + ['push' => null, 'first_seen_at' => null, 'last_seen_at' => null],
                 'stop'  => ['active' => 0, 'push' => null],
-                'start' => ['active' => 1] + ($brief ? [] : ['app_from' => date('Y-m-d')]),
+                'start' => ['active' => 1] + (CabVendors::ready() ? ['left_with' => null] : []) + ($brief ? [] : ['app_from' => date('Y-m-d')]),
                 default => throw new \DomainException('Choose what to do.'),
             };
             DB::table('cab_drivers')->where('id', $id)->update($row + ['updated_at' => date('Y-m-d H:i:s')]);
             $this->svc->log($by, 'cab_driver_' . $do, 'cab_drivers', $id, []);
         });
+    }
+
+    /** All links of a cab stop for good, because it leaves the vendor who sent them. Only call inside exclusive(). */
+    public function endLinks(int $cabId, int $vendorId): void
+    {
+        foreach (DB::table('cab_drivers')->where('cab_id', $cabId)->get(['id', 'active', 'left_with']) as $d) {
+            DB::table('cab_drivers')->where('id', $d->id)->update(self::newToken() + ['active' => 0, 'push' => null, 'first_seen_at' => null, 'last_seen_at' => null, 'left_with' => $d->left_with ?? $vendorId]
+                + ($d->active ? ['updated_at' => date('Y-m-d H:i:s')] : []));
+        }
     }
 
     /** The address to send the driver, or null if it can't be read back (then a new link is needed). */
@@ -686,6 +724,10 @@ class CabRecord
         $today = date('Y-m-d', $now);
         $first = date('Y-m-01', strtotime(substr($today, 0, 7) . '-01 -1 month'));
         $days  = $this->days($driver->cab, self::lookBack($today), CabService::addDays($today, 14), $now);
+        $since = CabVendors::ready() ? CabVendors::since($driver->cab) : null;
+        if ($since !== null) {
+            $days = array_filter($days, fn($d) => $d >= $since, ARRAY_FILTER_USE_KEY);   // what another vendor drove and earned is not shown
+        }
         // Older than last month, only the days still waiting for this driver
         $days  = array_filter($days, fn($x, $d) => $d >= $first || ($x['status'] === 'missing' && $d >= $driver->app_from), ARRAY_FILTER_USE_BOTH);
         $ms    = fn(?int $t): ?int => $t === null ? null : $t * 1000;

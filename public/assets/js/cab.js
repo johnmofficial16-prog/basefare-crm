@@ -69,6 +69,10 @@
   });
   $$('form[data-auto]').forEach(function (f) { f.addEventListener('change', function () { f.submit(); }); });
 
+  // On a phone the tabs run off the side: bring the open one into view
+  var tab = $('.cab-tabs [aria-current]'), bar = tab && tab.parentNode;
+  if (bar && bar.scrollWidth > bar.clientWidth) bar.scrollLeft = tab.offsetLeft - bar.offsetLeft - 20;
+
   // ── Copy the driver's link ─────────────────────────────────────────────
   $$('[data-copy]').forEach(function (b) {
     b.addEventListener('click', function () {

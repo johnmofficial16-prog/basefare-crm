@@ -41,7 +41,8 @@ session_set_cookie_params([
 
 // Start PHP session. The cab driver's phone app has no login and asks for news every minute,
 // so it gets none: no cookie, no session file, and never the session of an admin who opens the link.
-if (str_starts_with((string) ($_SERVER['REQUEST_URI'] ?? ''), '/driver/')) {
+// The same goes for /ride, the vendor's and staff's cab app: it has its own sign-in.
+if (preg_match('#^/(driver/|ride(/|\?|$))#', (string) ($_SERVER['REQUEST_URI'] ?? ''))) {
     $_SESSION = [];
 } else {
     session_start();

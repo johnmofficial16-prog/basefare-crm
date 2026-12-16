@@ -25,6 +25,8 @@ storage/payroll/*.pdf
 storage/cache/
 # CRM Messages — files staff attach to messages (never commit)
 storage/chat/
+# Office Cab — vendor's papers and invoices, encrypted (never commit)
+storage/cab/
 
 # Database backups (nightly cron + pre-migration snapshots — never commit)
 storage/backups/*

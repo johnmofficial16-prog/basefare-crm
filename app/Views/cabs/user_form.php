@@ -34,7 +34,7 @@ require __DIR__ . '/_top.php';
     </div>
     <div class="cab-two">
       <div class="cab-f"><label for="f-area">Pick-up point <span class="opt">(optional)</span></label><input id="f-area" name="area" class="cab-in" maxlength="120" value="<?= $g('area') ?>" placeholder="Sector 70"></div>
-      <div class="cab-f"><label for="f-phone">Phone <span class="opt">(optional)</span></label><input id="f-phone" name="phone" class="cab-in" maxlength="40" value="<?= $g('phone') ?>" inputmode="tel"></div>
+      <div class="cab-f"><label for="f-phone">Mobile number <span class="opt">(needed for the cab app)</span></label><input id="f-phone" name="phone" class="cab-in" maxlength="40" value="<?= $g('phone') ?>" inputmode="tel"></div>
     </div>
     <div class="cab-two">
       <div class="cab-f"><label for="f-cab">Cab</label>
@@ -44,6 +44,7 @@ require __DIR__ . '/_top.php';
           <option value="<?= (int) $c->id ?>"<?= (string) $c->id === (string) $v['cab_id'] ? ' selected' : '' ?>><?= $h(CabService::cabLabel($c)) ?></option>
           <?php endforeach; ?>
         </select></div>
+      <?php if (!$user): ?><div class="cab-f"><label for="f-starts">First day <span class="opt">(empty means today)</span></label><input type="date" id="f-starts" name="starts_on" class="cab-in" value="<?= $g('starts_on') ?>"></div><?php endif; ?>
       <?php if ($user): ?><div class="cab-f"><label for="f-ends">Last day <span class="opt">(leave empty if still using it)</span></label><input type="date" id="f-ends" name="ends_on" class="cab-in" value="<?= $g('ends_on') ?>"></div><?php endif; ?>
     </div>
     <div class="flex gap-3 flex-wrap pt-1">
