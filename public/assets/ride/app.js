@@ -68,15 +68,17 @@
   function sent(ms) { var s = when(ms); return s.charAt(0).toUpperCase() + s.slice(1) + ', ' + clock(ms); }
   function tel(p) { return 'tel:' + String(p).replace(/[^\d+]/g, ''); }
   var P = { home: '<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>', group: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-4 3-6 6.5-6s6.5 2 6.5 6M16 5a3.5 3.5 0 010 6.500M18 14.500c2.300.8 3.500 2.700 3.500 5.500"/>', car: '<path d="M4 17v-5l2-6h12l2 6v5zM4 12h16"/><circle cx="7.500" cy="17.500" r="1.800"/><circle cx="16.500" cy="17.500" r="1.800"/>', cash: '<rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.500"/>', card: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
-    bell: '<path d="M6 17V11a6 6 0 0112 0v6l2 2H4zM10 21h4"/>', back: '<path d="M15 5l-7 7 7 7"/>', go: '<path d="M9 5l7 7-7 7"/>', phone: '<path d="M5 4h4l2 5-2.500 1.500a11 11 0 005 5L15 13l5 2v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2z"/>', warn: '<path d="M12 4l9 16H3zM12 10v4M12 17v.1"/>', plus: '<path d="M12 5v14M5 12h14"/>', check: '<path d="M5 12.500l4.500 4.500L19 7"/>', file: '<path d="M6 3h8l4 4v14H6zM14 3v4h4"/>', person: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.500 3.500-7 8-7s8 2.500 8 7"/>', pin: '<path d="M12 21s7-6.500 7-11.500a7 7 0 10-14 0C5 14.500 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.500"/>', bank: '<path d="M3 10l9-6 9 6zM5 10v8M10 10v8M14 10v8M19 10v8M3 20h18"/>', lang: '<path d="M3 6h10M8 4v2M11 6c-1 4-4 7-8 8M5.500 9c1 2.500 3 4 6 5M13 20l4-9 4 9M14.500 17h5"/>', send: '<path d="M4 12l16-8-6 16-3-6z"/>', out: '<path d="M10 4H5v16h5M9 12h11M16 8l4 4-4 4"/>', clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/>' };
+    bell: '<path d="M6 17V11a6 6 0 0112 0v6l2 2H4zM10 21h4"/>', back: '<path d="M15 5l-7 7 7 7"/>', go: '<path d="M9 5l7 7-7 7"/>', phone: '<path d="M5 4h4l2 5-2.500 1.500a11 11 0 005 5L15 13l5 2v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2z"/>', warn: '<path d="M12 4l9 16H3zM12 10v4M12 17v.1"/>', plus: '<path d="M12 5v14M5 12h14"/>', check: '<path d="M5 12.500l4.500 4.500L19 7"/>', file: '<path d="M6 3h8l4 4v14H6zM14 3v4h4"/>', person: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.500 3.500-7 8-7s8 2.500 8 7"/>', pin: '<path d="M12 21s7-6.500 7-11.500a7 7 0 10-14 0C5 14.500 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.500"/>', bank: '<path d="M3 10l9-6 9 6zM5 10v8M10 10v8M14 10v8M19 10v8M3 20h18"/>', lang: '<path d="M3 6h10M8 4v2M11 6c-1 4-4 7-8 8M5.500 9c1 2.500 3 4 6 5M13 20l4-9 4 9M14.500 17h5"/>', send: '<path d="M4 12l16-8-6 16-3-6z"/>', out: '<path d="M10 4H5v16h5M9 12h11M16 8l4 4-4 4"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/>' };
   function ic(n) { return '<svg viewBox="0 0 24 24" aria-hidden="true">' + P[n] + '</svg>'; }
 
   // A line: left column, title, small text, right side. go = where a tap leads
   function ln(l, b, s, r, o) {
     o = o || {};
-    var tag = o.go ? 'button type="button" data-go="' + h(o.go) + '"' : o.href ? 'a href="' + h(o.href) + '"' + (o.blank ? ' target="_blank" rel="noopener"' : '') : 'div';
+    var tag = o.go ? 'button type="button" data-go="' + h(o.go) + '"' : o.href ? 'a href="' + h(o.href) + '"' + (o.pic ? ' data-do="pic"' : o.blank ? ' target="_blank" rel="noopener"' : '') : 'div';
     return '<' + tag + ' class="ln ' + (o.c || '') + '"><span>' + l + '</span><div><b>' + b + '</b>' + (s ? '<small>' + s + '</small>' : '') + '</div>' + (r || (o.go ? ic('go') : '<span></span>')) + '</' + tag.split(' ')[0] + '>';
   }
+  /* A picture opens inside the app: left to the phone, some download it instead of showing it */
+  function fileLink(f) { return '<a href="' + h(f.url) + '"' + (f.pic ? ' data-do="pic"' : ' target="_blank" rel="noopener"') + '>' + h(f.name) + '</a>'; }
   function callBtn(name, phone) { return phone ? '<a class="call" href="' + h(tel(phone)) + '" aria-label="' + h(t('call', { n: name })) + '">' + ic('phone') + '</a>' : ''; }
   function head(title, sub, back) {
     var fresh = st && st.notices.some(function (n) { return n.new; });
@@ -116,7 +118,7 @@
         });
       });
     });
-    if (st.roster) x += ln(ic('file'), t('roster'), h(day(ymd(st.roster.at))), '<span class="r">' + t('open') + '</span>', { href: st.roster.url, blank: true });
+    if (st.roster) x += ln(ic('file'), t('roster'), h(day(ymd(st.roster.at))), '<span class="r">' + t('open') + '</span>', { href: st.roster.url, blank: true, pic: st.roster.pic });
     return x + '</div>' + (st.cabs.some(function (c) { return c.trips.length; }) ? '<div class="btns"><button type="button" class="bt red" data-go="problem">' + ic('warn') + t('problem') + '</button></div>' : '') + tabs('today');
   };
   V.staff = function () {
@@ -136,7 +138,7 @@
   V.driver = function (id) {
     var d = id === 'new' ? null : find(st.drivers, id), x, doc;
     if (id !== 'new' && !d) return null;
-    doc = function (k, f) { return ln(ic(k === 'photo' ? 'person' : 'card'), t(k), f ? '<a href="' + h(f.url) + '" target="_blank" rel="noopener">' + h(f.name) + '</a>' : t('notup'), '<label class="sm">' + t(f ? 'change' : 'upload') + '<input class="sr" type="file" accept="image/*,application/pdf" data-up="' + k + '" data-driver="' + d.id + '"></label>'); };
+    doc = function (k, f) { return ln(ic(k === 'photo' ? 'person' : 'card'), t(k), f ? fileLink(f) : t('notup'), '<label class="sm">' + t(f ? 'change' : 'upload') + '<input class="sr" type="file" accept="image/*,application/pdf" data-up="' + k + '" data-driver="' + d.id + '"></label>'); };
     x = head(d ? h(d.name) : t('add_d'), d ? h(cabOf(d.cab).no) : '', true) + '<div class="bd">';
     if (d) {
       var wa = d.link ? 'https://wa.me/91' + String(d.phone).replace(/\D/g, '').slice(-10) + '?text=' + encodeURIComponent(WA[d.lang].replace('{n}', d.name).replace('{u}', d.link)) : '';
@@ -149,7 +151,7 @@
     return head(t('money'), '') + '<div class="bd">' + (!months ? '<p class="txt m">' + t(net ? 'busy' : 'nonet0') + '</p>' : !months.length ? '<p class="txt m">' + t('nomoney') + '</p>' : months.map(function (m) {
       var name = fmt(noon(m.month + '-15'), { month: 'long', year: 'numeric' });
       return ln(ic('cash'), h(name), h(t(m.days === 1 ? 'day1' : 'days', { n: m.days }) + (m.wait ? ', ' + t('waitd', { n: m.wait }) : '')), '<span class="r big">' + rs(m.money) + '</span>', { c: 'h' }) +
-        (m.sent ? ln(ic('file'), t('invoice') + ' ' + rs(m.sent.amount), m.sent.url ? '<a href="' + h(m.sent.url) + '" target="_blank" rel="noopener">' + h(m.sent.name) + '</a>' : '', m.paid ? '<span></span>' : '<button type="button" class="sm" data-go="invoice:' + m.month + '">' + t('change') + '</button>') : m.paid || !m.over ? '' : ln(ic('file'), t('invup'), '', '', { go: 'invoice:' + m.month })) +
+        (m.sent ? ln(ic('file'), t('invoice') + ' ' + rs(m.sent.amount), m.sent.url ? fileLink(m.sent) : '', m.paid ? '<span></span>' : '<button type="button" class="sm" data-go="invoice:' + m.month + '">' + t('change') + '</button>') : m.paid || !m.over ? '' : ln(ic('file'), t('invup'), '', '', { go: 'invoice:' + m.month })) +
         (m.bills.length ? m.bills.map(function (b) { return ln(ic('check'), h(t('paidon', { d: day(b.on) })), h([b.how, b.ref].filter(Boolean).join(', ')), '<span class="r ok">' + rs(b.total) + '</span>'); }).join('') : '') + (m.paid ? '' : ln(ic('clock'), h(t('due', { d: day(m.due) })), ''));
     }).join('')) + '</div>' + tabs('money');
   };
@@ -162,7 +164,7 @@
   V.mine = function () {
     var m = st.me;
     return head(t('mine'), h(st.name)) + '<div class="bd">' + ln(ic('card'), t('business'), h([m.contact, m.address, m.tax].filter(Boolean).join(', ') || m.phone), '', { go: 'details' }) + ln(ic('bank'), t('bank'), h(m.bank_new ? t('bankw', { b: m.bank_new }) : m.bank || t('bankno')), '', { go: 'bank', c: m.bank || m.bank_new ? '' : 'red' }) +
-      ln(ic('file'), t('agreement'), m.agreement ? '<a href="' + h(m.agreement.url) + '" target="_blank" rel="noopener">' + h(m.agreement.name) + '</a>' : t('notup'), '<label class="sm">' + t(m.agreement ? 'change' : 'upload') + '<input class="sr" type="file" accept="image/*,application/pdf" data-up="agreement"></label>') + tail() + '</div>' + tabs('mine');
+      ln(ic('file'), t('agreement'), m.agreement ? fileLink(m.agreement) : t('notup'), '<label class="sm">' + t(m.agreement ? 'change' : 'upload') + '<input class="sr" type="file" accept="image/*,application/pdf" data-up="agreement"></label>') + tail() + '</div>' + tabs('mine');
   };
   V.me = function () { return head(h(st.name), '', true) + '<div class="bd">' + tail() + '</div>'; };
   V.details = function () { var m = st.me; return head(t('business'), h(st.name) + ', ' + h(m.phone), true) + '<div class="bd"><form data-form="details">' + field('contact_name', t('contact'), m.contact) + field('address', t('address'), m.address, { area: true, max: 255 }) + field('tax_no', t('tax'), m.tax, { max: 40, opt: true }) + err() + '<button class="bt go">' + t('save') + '</button></form></div>'; };
@@ -219,15 +221,27 @@
     if (ask) { closeAsk(true); return; }
     view = e.state && e.state.v ? e.state : { v: home(), p: '' }; draw(); if (view.v === 'money') loadMoney();
   });
-  var toastT, skip = false, after = null;
-  function toast(s) { var o = document.querySelector('.toast'); if (o) o.remove(); var d = document.createElement('div'); d.className = 'toast'; d.textContent = s; body.appendChild(d); document.getElementById('say').textContent = s; clearTimeout(toastT); toastT = setTimeout(function () { d.remove(); }, 3200); }
+  var toastT, skip = false, after = null, calm = 0;
+  /* The second tap of a double tap lands on whatever has just appeared, even on "Yes, cancel it": not counted */
+  function settle() { calm = performance.now() + 450; }   // not the clock: that can be moved
+  document.addEventListener('click', function (e) { if (performance.now() < calm) { e.preventDefault(); e.stopPropagation(); } }, true);
+  function toast(s, stay) { var o = document.querySelector('.toast'); if (o) o.remove(); var d = document.createElement('div'); d.className = 'toast'; d.textContent = s; body.appendChild(d); document.getElementById('say').textContent = s; clearTimeout(toastT); if (!stay) toastT = setTimeout(function () { d.remove(); }, 3200); }
   function sure(title, text, yes, no, red, then, extra) {
     var d = document.createElement('div'); d.className = 'ask'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true'); d.setAttribute('aria-label', title);
     d.innerHTML = '<div><h2>' + h(title) + '</h2>' + (text ? '<p>' + h(text) + '</p>' : '') + (extra || '') + '<button type="button" class="bt go' + (red ? ' red' : '') + '">' + h(yes) + '</button><button type="button" class="bt">' + h(no) + '</button></div>';
     body.appendChild(d); ask = d;
     try { history.pushState({ v: view.v, p: view.p, ask: 1 }, '', '/ride'); } catch (e) { /* fine */ }   // so the phone's back button closes it
     d.addEventListener('click', function (e) { var b = e.target.closest('button'); if (e.target === d || (b && !b.classList.contains('go'))) closeAsk(); else if (b) { var i = d.querySelector('.in'), v = i ? i.value : ''; after = function () { then(v); }; closeAsk(); } });
-    d.querySelector(extra ? '.in' : '.go').focus();
+    d.querySelector(extra ? '.in' : '.go').focus(); settle();
+  }
+  function picture(url, name) {
+    var d = document.createElement('div'); d.className = 'ask pic'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true'); d.setAttribute('aria-label', name);
+    d.innerHTML = '<button type="button" aria-label="' + h(t('back')) + '">' + ic('close') + '</button><img alt="' + h(name) + '">';
+    body.appendChild(d); ask = d;
+    try { history.pushState({ v: view.v, p: view.p, ask: 1 }, '', '/ride'); } catch (e) { /* fine */ }
+    var i = d.querySelector('img'); i.onerror = function () { if (ask === d) { closeAsk(); toast(t('e_net')); } }; i.src = url;
+    d.addEventListener('click', function (e) { if (e.target !== i) closeAsk(); });
+    d.querySelector('button').focus(); settle();
   }
   /* gone: the phone's back button already took the extra step out of the history */
   function closeAsk(gone) {
@@ -248,7 +262,7 @@
     return sent.then(read).then(function (j) {
       if (j || !data) return j;
       // Not our answer but a firewall's page: it never reached the app, so send it once more another way
-      return fetch(u, { headers: { 'X-Ride': '1', 'X-Ride-Data': b64(data) }, credentials: 'same-origin' }).then(read);
+      return fetch(u, { headers: { 'X-Ride': '1', 'X-Ride-Data': b64(data) }, credentials: 'same-origin', signal: stop ? stop.signal : undefined }).then(read);
     }).then(function (j) { clearTimeout(timer); net = true; return out(j || { ok: false, code: 'net' }); }, function () { clearTimeout(timer); net = false; return { ok: false, code: 'net' }; });
   }
   function out(j) { if (j.code === 'out' && st) { st = null; peek = null; months = null; closeAsk(true); view = { v: '', p: t('e_out') }; draw(); } return j; }
@@ -273,7 +287,7 @@
     if (!/^image\//.test(f.type) || !window.createImageBitmap) return Promise.resolve(f);
     return createImageBitmap(f, { imageOrientation: 'from-image' }).then(function (b) {
       var k = Math.min(1, 1800 / Math.max(b.width, b.height)), c = document.createElement('canvas'); c.width = Math.round(b.width * k); c.height = Math.round(b.height * k);
-      c.getContext('2d').drawImage(b, 0, 0, c.width, c.height);
+      var g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(b, 0, 0, c.width, c.height);   // white behind a see-through picture, or it turns black
       return new Promise(function (ok) { c.toBlob(function (x) { ok(x && x.size < f.size ? new File([x], f.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' }) : f); }, 'image/jpeg', 0.82); });
     })['catch'](function () { return f; });
   }
@@ -282,7 +296,8 @@
     return smaller(file).then(function (f) {
       if (f.size > 8 * 1024 * 1024) return { ok: false, code: 'file_big' };
       var d = new FormData(); Object.keys(data).forEach(function (k) { d.append(k, data[k]); }); d.append('file', f);
-      return fetch('/ride/upload', { method: 'POST', headers: { 'X-Ride': '1' }, body: d, credentials: 'same-origin' }).then(read).then(function (j) { return out(j || { ok: false, code: 'file_net' }); }, function () { return { ok: false, code: 'net' }; });
+      var stop = window.AbortController ? new AbortController() : null, timer = setTimeout(function () { if (stop) stop.abort(); }, 90000);   // one that never ends would hold up the whole app
+      return fetch('/ride/upload', { method: 'POST', headers: { 'X-Ride': '1' }, body: d, credentials: 'same-origin', signal: stop ? stop.signal : undefined }).then(read).then(function (j) { clearTimeout(timer); return out(j || { ok: false, code: 'file_net' }); }, function () { clearTimeout(timer); return { ok: false, code: 'net' }; });
     });
   }
 
@@ -300,6 +315,7 @@
     api(what, data).then(function (j) { working = false; if (j.ok) { took(j); then(j); } else if (st) { toast(say(j)); if (j.state) took(j); draw(true); } });
   }
   var DO = {
+    pic: function (id, b) { var n = b.querySelector('b') || b; picture(b.getAttribute('href'), n.textContent); },
     back: function () { if (history.state && history.state.v && history.length > 1) history.back(); else go(home(), '', true); },
     home: function () { go(home(), '', true); },
     push: function () { Notification.requestPermission().then(function (p) { if (p === 'granted') subscribe()['catch'](function () { toast(t('e_bad')); }); else draw(true); }); },
@@ -319,7 +335,8 @@
     var b = e.target.closest('[data-go],[data-tab],[data-do]');
     if (!b || !app.contains(b)) return;
     if (b.hasAttribute('data-tab')) { go(b.getAttribute('data-tab'), '', view.v === b.getAttribute('data-tab')); return; }
-    if (b.hasAttribute('data-go')) { var g = b.getAttribute('data-go').split(':'); go(g[0], g[1]); return; }
+    if (b.hasAttribute('data-go')) { var g = b.getAttribute('data-go').split(':'); go(g[0], g[1]); settle(); return; }
+    if (b.tagName === 'A') e.preventDefault();
     DO[b.getAttribute('data-do')](b.getAttribute('data-id'), b);
   });
   document.addEventListener('change', function (e) {
@@ -327,7 +344,7 @@
     if (w && i.type === 'radio') w.hidden = true;   // not for typing: the button would jump away under the finger
     if (i.type === 'file') picking = 0;
     if (i.hasAttribute('data-up')) {
-      if (!i.files[0] || working) return; working = true; toast(t('busy'));
+      if (!i.files[0] || working) return; working = true; toast(t('busy'), true);
       send(i.files[0], { kind: i.getAttribute('data-up'), driver: i.getAttribute('data-driver') || '' }).then(function (j) { working = false; if (j.ok) { took(j); redraw(); toast(t('saved')); } else { i.value = ''; toast(say(j)); } });
       return;
     }

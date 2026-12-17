@@ -145,7 +145,7 @@ class CabPortal
             $f = $x['sent'] ? ($files[(int) $x['sent']->file_id] ?? null) : null;
             $paid = array_filter($x['bills'], fn($b) => $b->status === 'paid');
             $out[] = ['month' => $m, 'days' => $x['days'], 'money' => $x['money'], 'wait' => $x['wait'], 'over' => $x['over'], 'due' => $x['due'], 'paid' => $x['paid'],
-                'sent' => $x['sent'] ? ['amount' => (float) $x['sent']->amount, 'url' => $f ? CabVendors::url($f) : null, 'name' => $f->name ?? ''] : null,
+                'sent' => $x['sent'] ? ['amount' => (float) $x['sent']->amount, 'url' => $f ? CabVendors::url($f) : null, 'name' => $f->name ?? '', 'pic' => $f && str_starts_with($f->mime, 'image/')] : null,
                 'bills' => array_values(array_map(fn($b) => ['total' => (float) $b->total, 'on' => $b->paid_on, 'how' => $b->paid_how, 'ref' => $b->paid_ref], $paid))];
         }
         return $out;
