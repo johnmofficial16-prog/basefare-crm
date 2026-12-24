@@ -282,6 +282,19 @@ const paxMgr = {
     var el = document.getElementById('sum-pax');
     if (el) el.textContent = filled.length;
   },
+  // Colours one ticket box and its label. Redrawing every row here swapped out
+  // the next box just as it was clicked, so the number typed there was lost.
+  _markTicket: function(box) {
+    const empty = !box.value.trim();
+    const label = box.previousElementSibling;
+    box.style.borderColor = '';
+    box.style.background  = '';
+    box.classList.toggle('border-rose-300', empty);
+    box.classList.toggle('bg-rose-50', empty);
+    box.classList.toggle('border-slate-200', !empty);
+    label.classList.toggle('text-rose-500', empty);
+    label.classList.toggle('text-slate-400', !empty);
+  },
   _render: function() {
     const el = document.getElementById('pax-list');
     el.innerHTML = state.passengers.map(function(p, i) { return `
@@ -318,7 +331,7 @@ const paxMgr = {
           <input type="text" value="${_esc(p.ticket_number)}" placeholder="014-..." title="E-ticket number (required)"
             class="w-full border rounded-lg px-2 py-1.5 text-[10px] font-mono bg-white focus:outline-none focus:ring-2 focus:ring-primary/40 ${!(p.ticket_number||'').trim() ? 'border-rose-300 bg-rose-50' : 'border-slate-200'}"
             oninput="paxMgr._update(${i},'ticket_number',this.value); if(this.value.trim()){this.style.borderColor='';this.style.background='';} else {this.style.borderColor='#fca5a5';this.style.background='#fff5f5';}"
-            onblur="paxMgr._render()">
+            onblur="paxMgr._markTicket(this)">
         </div>
         <div>
           <label class="block text-[9px] font-bold text-slate-400 uppercase mb-1">FF#</label>
