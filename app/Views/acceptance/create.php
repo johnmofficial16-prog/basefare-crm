@@ -1252,9 +1252,10 @@ tailwind.config = {
           <span class="material-symbols-outlined text-slate-400 text-base">history</span>
         </div>
         <?php
-        // Load 5 most recent acceptance requests for context
+        // The 5 newest acceptance requests this person can open
         try {
-            $recent = AcceptanceRequest::orderByDesc('id')->limit(5)->get(['id','customer_name','total_amount','currency','status','type']);
+            $recent = AcceptanceRequest::when($recentAgentIds !== null, fn($q) => $q->whereIn('agent_id', $recentAgentIds))
+                ->orderByDesc('id')->limit(5)->get(['id','customer_name','total_amount','currency','status','type']);
         } catch (\Throwable $e) {
             $recent = collect();
         }

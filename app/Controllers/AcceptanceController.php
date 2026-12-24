@@ -132,6 +132,15 @@ class AcceptanceController
             }
         }
 
+        // "Recent" box: the same people's requests as in the list (null = everyone's)
+        $recentAgentIds = null;
+        if ($userRole !== User::ROLE_ADMIN) {
+            $recentAgentIds = [(int) ($_SESSION['user_id'] ?? 0)];
+            if ($userRole === User::ROLE_MANAGER || $userRole === User::ROLE_SUPERVISOR) {
+                $recentAgentIds = array_merge($recentAgentIds, $this->getManagerTeamIds($recentAgentIds[0]));
+            }
+        }
+
         // Flash messages
         $flashError = $_SESSION['flash_error'] ?? null;
         unset($_SESSION['flash_error']);
