@@ -34,6 +34,7 @@ class CabVendors
     /** False until the migration has run: everything that was there before keeps working without it. */
     public static function ready(): bool
     {
+        if (!CabService::ON) return false;
         static $ready = null;
         try {
             return $ready ??= DB::schema()->hasTable('cab_vendor_invoices') && DB::schema()->hasColumn('cabs', 'vendor_id');

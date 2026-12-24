@@ -29,6 +29,7 @@ $navItems = [
     ['href' => '/admin/fare-terms',         'icon' => 'gavel',          'label' => 'Fare Terms',    'key' => 'fare_terms'],
     ['href' => '/users',                    'icon' => 'manage_accounts', 'label' => 'My Team',       'key' => 'users'],
 ];
+if (!\App\Services\CabService::ON) { $navItems = array_values(array_filter($navItems, fn($i) => $i['key'] !== 'cabs')); }
 if ($__hr = \App\Services\HrLink::navItem()) { $navItems[] = $__hr; } // Trio HR (only when the link is switched on)
 array_splice($navItems, 1, 0, [\App\Services\ChatService::navItem()]); // Messages, right after Dashboard
 array_splice($navItems, 2, 0, [['href' => '#notepad', 'icon' => 'edit_note', 'label' => 'Notepad', 'key' => 'notepad']]); // Notepad (opens the slide-in panel)

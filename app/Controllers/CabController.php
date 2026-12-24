@@ -65,12 +65,13 @@ class CabController
 
     protected static function allowed(): bool
     {
-        return in_array($_SESSION['role'] ?? '', CabService::ROLES, true);
+        return CabService::ON && in_array($_SESSION['role'] ?? '', CabService::ROLES, true);
     }
 
     /** The route already limits this to admins and managers; checked again here so a routing slip can't open it. */
     protected function denied(Response $response): ?Response
     {
+        if (!CabService::ON) return $response->withHeader('Location', '/dashboard')->withStatus(302);   // an old link or bookmark
         if (!self::allowed()) {
             $response->getBody()->write('403 Forbidden');
             return $response->withStatus(403);

@@ -27,6 +27,12 @@ class CabService
     /** Who can open Office Cab. The routes, the pages, the sidebar and the alerts all use this list. */
     public const ROLES = [User::ROLE_ADMIN, User::ROLE_MANAGER];
 
+    /**
+     * Office Cab is switched off: no longer needed (Param, through John, 24 Dec 2026). Nothing was deleted.
+     * true brings all of it back: the menu, the pages, the alerts, the apps at /ride and /driver, and Aisha's help.
+     */
+    public const ON = false;
+
     public const PAID_HOW = ['G-Pay', 'NEFT', 'UPI', 'Bank transfer', 'Cash', 'Cheque'];
 
     private const MAX_RATE   = 100000;
@@ -46,6 +52,7 @@ class CabService
     /** False until the migrations have run, so the page can say so instead of failing. */
     public static function ready(): bool
     {
+        if (!self::ON) return false;
         static $ready = null;
         try {
             return $ready ??= DB::schema()->hasTable('cab_invoices') && DB::schema()->hasTable('cab_alerts') && DB::schema()->hasColumn('cab_users', 'cab_id');

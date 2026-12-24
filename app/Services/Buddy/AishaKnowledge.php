@@ -27,7 +27,9 @@ final class AishaKnowledge
     /** @return array<int, array{id: string, title: string, keywords: string, text: string, roles?: string}> */
     public static function crmGuide(): array
     {
-        return AishaCrmGuide::ENTRIES;
+        // Nothing about Office Cab while it is switched off
+        return \App\Services\CabService::ON ? AishaCrmGuide::ENTRIES
+            : array_values(array_filter(AishaCrmGuide::ENTRIES, fn($e) => !in_array($e['id'], ['office_cab', 'cab_app'], true)));
     }
 
     /** @return array<int, array{id: string, title: string, keywords: string, text: string}> */
