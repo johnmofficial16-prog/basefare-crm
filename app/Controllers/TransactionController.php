@@ -610,8 +610,7 @@ class TransactionController
         }
 
         // Reissuance: carry the Future Travel Voucher from the signed acceptance.
-        // Read from the acceptance itself, not the browser, so it can't drift
-        // (an edit rebuilds data from the form, so without this it'd be dropped).
+        // Read from the acceptance itself, not the browser, so it can't drift.
         // Always the acceptance already on this sale: the edit form doesn't send
         // one, and an edit can't change it.
         $ftvTxn   = Transaction::find($id, ['id', 'type', 'acceptance_id']);
@@ -622,7 +621,12 @@ class TransactionController
             $srcFtv = ($srcAcc && $srcAcc->type === 'reissue' && is_array($srcAcc->extra_data['ftv'] ?? null))
                 ? $srcAcc->extra_data['ftv'] : null;
             if ($srcFtv) {
-                $typeData = is_array($typeData) ? $typeData : [];
+                // The edit form doesn't send the flights, fare lines, class or seats
+                // either, so start from what the sale already has. Starting from an
+                // empty list wiped them on every edit.
+                if (!is_array($typeData)) {
+                    $typeData = is_array($txnOld?->data) ? $txnOld->data : [];
+                }
                 $typeData['future_travel_voucher'] = $srcFtv;
             }
         }
