@@ -198,14 +198,22 @@ class TransactionController
             return $response->withHeader('Location', '/transactions')->withStatus(302);
         }
 
+        // The number comes from the web address, so it gets the same check as the
+        // Import button (acceptanceData) before that customer's details are shown.
         $prefill = null;
         $autofillId = $params['autofill'] ?? $params['acceptance_id'] ?? null;
         if (!empty($autofillId)) {
-            $prefill = $this->service->getAcceptanceAutofill((int)$autofillId);
+            $source = $this->findUsableAcceptance((int)$autofillId);
+            if (!$source) {
+                $_SESSION['flash_error'] = 'That acceptance was not found, or it belongs to another agent.';
+            } elseif ($source->is_preauth) {
+                $_SESSION['flash_error'] = 'This is a pre-authorization hold. Import is only allowed after the full signed acceptance has been received and approved.';
+            } else {
+                $prefill = $this->service->getAcceptanceAutofill((int)$source->id);
+            }
         }
 
-        $isAdmin = in_array($userRole, [User::ROLE_ADMIN, User::ROLE_MANAGER]);
-        $autofillOptions = $this->service->getAutofillOptions($isAdmin ? null : $userId);
+        $autofillOptions = $this->acceptanceOptions();
 
         $flashError   = $_SESSION['flash_error'] ?? null;
         $flashSuccess = $_SESSION['flash_success'] ?? null;
@@ -261,6 +269,17 @@ class TransactionController
         if (empty($passengers)) {
             $_SESSION['flash_error'] = 'At least one passenger is required.';
             return $response->withHeader('Location', '/transactions/create')->withStatus(302);
+        }
+
+        // The acceptance number is a hidden field, so the browser can send any value.
+        // Same rule as the Import button: own, own team's, or admin. The number that
+        // is checked is the one that gets saved, and it is checked before any upload.
+        if (!empty($body['acceptance_id'])) {
+            $body['acceptance_id'] = (int)$body['acceptance_id'];
+            if (!$this->findUsableAcceptance($body['acceptance_id'])) {
+                $_SESSION['flash_error'] = 'That acceptance was not found, or it belongs to another agent.';
+                return $response->withHeader('Location', '/transactions/create')->withStatus(302);
+            }
         }
 
         // Handle Proof of Sale upload — supports multiple files
@@ -593,10 +612,11 @@ class TransactionController
         // Reissuance: carry the Future Travel Voucher from the signed acceptance.
         // Read from the acceptance itself, not the browser, so it can't drift
         // (an edit rebuilds data from the form, so without this it'd be dropped).
-        // The edit form may not post acceptance_id/type — fall back to the record.
+        // Always the acceptance already on this sale: the edit form doesn't send
+        // one, and an edit can't change it.
         $ftvTxn   = Transaction::find($id, ['id', 'type', 'acceptance_id']);
         $ftvType  = $body['type'] ?? $ftvTxn?->type;
-        $ftvAccId = $body['acceptance_id'] ?? $ftvTxn?->acceptance_id;
+        $ftvAccId = $ftvTxn?->acceptance_id;
         if ($ftvType === 'reissue' && !empty($ftvAccId)) {
             $srcAcc = \App\Models\AcceptanceRequest::find((int) $ftvAccId);
             $srcFtv = ($srcAcc && $srcAcc->type === 'reissue' && is_array($srcAcc->extra_data['ftv'] ?? null))
@@ -918,19 +938,7 @@ class TransactionController
     public function autofillOptions(Request $request, Response $response): Response
 
     {
-        $userId   = $_SESSION['user_id'];
-        $userRole = $_SESSION['role'] ?? 'agent';
-        $isAdmin  = ($userRole === User::ROLE_ADMIN);
-
-        if ($userRole === User::ROLE_MANAGER) {
-            // Manager sees only their team agents in autofill
-            $teamIds = $this->getManagerTeamIds((int)$userId);
-            $options = $this->service->getAutofillOptions(null, $teamIds);
-        } else {
-            $options = $this->service->getAutofillOptions($isAdmin ? null : $userId);
-        }
-
-        return $this->jsonResponse($response, ['success' => true, 'options' => $options]);
+        return $this->jsonResponse($response, ['success' => true, 'options' => $this->acceptanceOptions()]);
     }
 
     // =========================================================================
@@ -1169,6 +1177,29 @@ class TransactionController
             return in_array($ownerId, $this->getManagerTeamIds($userId), true);
         }
         return false;
+    }
+
+    /** The acceptance with this number, or null if it doesn't exist or isn't this user's to use. */
+    private function findUsableAcceptance(int $id): ?\App\Models\AcceptanceRequest
+    {
+        $acc = \App\Models\AcceptanceRequest::find($id);
+        return ($acc && $this->canAccessAcceptance($acc)) ? $acc : null;
+    }
+
+    /**
+     * The "Import from Acceptance" list. Admin: everyone's. Manager: their team's
+     * and their own. Everyone else: only their own.
+     */
+    private function acceptanceOptions(): array
+    {
+        $role   = $_SESSION['role'] ?? 'agent';
+        $userId = (int) ($_SESSION['user_id'] ?? 0);
+
+        if ($role === User::ROLE_ADMIN) {
+            return $this->service->getAutofillOptions();
+        }
+        $team = $role === User::ROLE_MANAGER ? $this->getManagerTeamIds($userId) : [];
+        return $this->service->getAutofillOptions(null, array_merge($team, [$userId]));
     }
 
     /**
