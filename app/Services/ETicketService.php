@@ -245,11 +245,12 @@ class ETicketService
 
     public function getAutofillOptions(?int $agentId = null): array
     {
-        $issuedIds = ETicket::pluck('transaction_id')->toArray();
-
+        // NOT EXISTS, never NOT IN: a manual e-ticket has no transaction (NULL),
+        // and a single NULL inside NOT IN hides every booking from everyone.
         $query = Transaction::where('status', Transaction::STATUS_APPROVED)
             ->where('gateway_status', Transaction::GATEWAY_SUCCESS)
-            ->when($issuedIds, fn($q) => $q->whereNotIn('id', $issuedIds))
+            ->whereNotExists(fn($q) => $q->from('etickets')
+                ->whereColumn('etickets.transaction_id', 'transactions.id'))
             ->orderBy('created_at', 'desc')
             ->limit(100);
 
