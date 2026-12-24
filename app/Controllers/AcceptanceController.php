@@ -108,8 +108,12 @@ class AcceptanceController
         $preauthRecord = null;
         if ($fromPreauthId > 0) {
             $preauthRecord = AcceptanceRequest::find($fromPreauthId);
-            // Only allow promoting approved pre-auths
-            if ($preauthRecord && $preauthRecord->is_preauth && $preauthRecord->isApproved()) {
+            // Same rule as opening the pre-auth itself: your own, your team's, or any for an admin
+            if (!$preauthRecord || !$this->canAccessAcceptanceRecord($preauthRecord)) {
+                $_SESSION['flash_error'] = 'That pre-auth was not found, or it belongs to another agent.';
+                $preauthRecord = null;
+            } elseif ($preauthRecord->is_preauth && $preauthRecord->isApproved()) {
+                // Only allow promoting approved pre-auths
                 $prefill = [
                     'transaction_id' => $preauthRecord->transaction_id,
                     'pnr'            => $preauthRecord->pnr,
@@ -253,6 +257,20 @@ class AcceptanceController
         // Clause 8: non-refundable in cash, voucher issued instead
         $data['policy_text'] = FareTermsService::applyVoucherClause($data['policy_text'], $ftv);
 
+        // ── From a pre-auth? Only one this person can open ────────────────
+        // Any other number is left out and the acceptance is still saved, so
+        // nobody loses a filled-in form.
+        $promotedFromId = (int)($body['preauth_id'] ?? 0);
+        $preauthNote    = '';
+        if ($promotedFromId > 0) {
+            $preauth = AcceptanceRequest::find($promotedFromId);
+            if (!$preauth || !$preauth->is_preauth || !$this->canAccessAcceptanceRecord($preauth)) {
+                $promotedFromId = 0;
+                $preauthNote    = ' It is not linked to a pre-auth: that one was not found, or it belongs to another agent.';
+            }
+        }
+        $data['preauth_id'] = $promotedFromId > 0 ? $promotedFromId : null;
+
         // ── Create record ─────────────────────────────────────────────────
         // create() now throws rather than saving a record whose card details failed
         // to encrypt. Catch it here so the agent gets a clear message instead of an
@@ -266,7 +284,6 @@ class AcceptanceController
 
         // ── If this was a pre-auth promotion, mark original as PROMOTED ───
         // The hidden field preauth_id was submitted and is_preauth is 0 (full acceptance)
-        $promotedFromId = (int)($body['preauth_id'] ?? 0);
         if ($promotedFromId > 0 && !$acceptance->is_preauth) {
             $originalPreauth = AcceptanceRequest::find($promotedFromId);
             if ($originalPreauth && $originalPreauth->is_preauth) {
@@ -285,6 +302,7 @@ class AcceptanceController
         } else {
             $_SESSION['flash_success'] = $label . ' #' . $acceptance->id . ' created. Email delivery failed — copy the link below and send manually.';
         }
+        $_SESSION['flash_success'] .= $preauthNote;
         $_SESSION['acceptance_link'] = $acceptance->publicUrl();
 
         return $response->withHeader('Location', '/acceptance/' . $acceptance->id)->withStatus(302);
