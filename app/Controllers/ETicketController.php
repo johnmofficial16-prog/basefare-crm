@@ -161,6 +161,13 @@ class ETicketController
                 . urlencode('Manual e-tickets (no linked booking) can only be issued by a manager or admin.'))->withStatus(302);
         }
 
+        // The booking number is a hidden field, so the browser can send any value.
+        // Same rule as "Load Data" (transactionData): own booking, own team's, or admin.
+        if ($txnId !== 0 && !$this->canAccessTransactionId($txnId)) {
+            return $response->withHeader('Location', '/etickets/create?error='
+                . urlencode('That booking was not found, or it belongs to another agent.'))->withStatus(302);
+        }
+
         $data = [
             'transaction_id' => $txnId,
             'manual'         => $isManual && $txnId === 0,
