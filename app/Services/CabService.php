@@ -326,6 +326,13 @@ class CabService
         return DB::table('cab_users')->orderBy('name')->orderBy('id')->get()->keyBy('id')->all();
     }
 
+    /** False until the migration for it has run. */
+    public static function hasSecondPhone(): bool
+    {
+        static $has = null;
+        return $has ??= DB::schema()->hasColumn('cab_users', 'phone2');
+    }
+
     /** CRM staff who could be picked as a cab user. */
     public function staff(): array
     {
@@ -337,6 +344,12 @@ class CabService
         $userId = (int) ($in['user_id'] ?? 0) ?: null;
         $row = ['user_id' => $userId, 'name' => self::text($in['name'] ?? '', 120), 'area' => self::text($in['area'] ?? '', 120),
             'phone' => self::text($in['phone'] ?? '', 40), 'cab_id' => (int) ($in['cab_id'] ?? 0) ?: null];
+        if (isset($in['phone2']) && self::hasSecondPhone()) {
+            $row['phone2'] = self::text($in['phone2'], 40);
+            if ($row['phone2'] !== '' && CabLogin::phoneKey($row['phone2']) === null) {
+                throw new \DomainException('Enter the second number as a 10-digit mobile number, or leave it empty.');
+            }
+        }
         $ends = trim((string) ($in['ends_on'] ?? ''));
         $starts = trim((string) ($in['starts_on'] ?? ''));
         $first  = $starts === '' ? date('Y-m-d') : self::date($starts);
@@ -354,7 +367,7 @@ class CabService
         [$id, $asked] = $this->exclusive(function () use ($id, $row, $userId, $first, $vendors, $by) {
             $was = $id !== null ? $this->user($id) : null;
             if ($id !== null && !$was) {
-                throw new \DomainException('That cab user was not found.');
+                throw new \DomainException('That person was not found.');
             }
             if ($row['cab_id'] === null || !$this->cab($row['cab_id'])) {
                 throw new \DomainException('Choose the cab they use.');

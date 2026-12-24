@@ -9,13 +9,12 @@
  * @var array       $cabs     id => cab, in use
  * With a vendor also: $login, $charges, $refused, $files, $drivers, $months
  */
-use App\Controllers\CabVendorController;
 use App\Services\CabLogin;
 use App\Services\CabService;
 use App\Services\CabVendors;
 
 $title = $v->name ?? 'Cab vendor';
-$sub   = $v ? 'Their sign-in, papers and invoices, and what needs your approval.' : 'The company that runs the cab. They get their own app for drivers, staff and invoices.';
+$sub   = $v ? 'Their app, papers and invoices, and what needs your approval.' : 'The company that runs the cab. They get their own app for drivers, staff and invoices.';
 $action = count($all) && $v ? '<a href="/cabs/vendor?v=new" class="cab-btn"><span class="material-symbols-outlined">add</span> Another vendor</a>' : '';
 require __DIR__ . '/_top.php';
 $hid  = '<input type="hidden" name="csrf_token" value="' . $h($csrf) . '">';
@@ -63,17 +62,17 @@ $view = fn(?object $f, string $none): string => $f ? '<a class="cab-link" href="
   <?php endif; ?>
 
   <section class="cab-card p-6" id="signin">
-    <h2 class="cab-h">Their sign-in</h2>
+    <h2 class="cab-h">Their app</h2>
     <?php $link = CabLogin::link($login); if (!$v->active): ?>
     <p class="cab-muted mb-4">This vendor is switched off and can't sign in.</p>
     <form method="post" action="<?= $at ?>/on"><?= $hid ?><button class="cab-btn">Use this vendor again</button></form>
-    <?php elseif ($link): ?>
-    <p class="cab-muted mb-4">Send them this link. They open it on their phone and choose a PIN. It works once, until <?= date('j M, g:i a', strtotime($login->link_until)) ?>.</p>
-    <div class="flex gap-2 flex-wrap"><a class="cab-btn go" href="<?= $h(CabVendorController::whatsApp($v->contact_name ?: $v->name, $v->phone, $link)) ?>" target="_blank" rel="noopener noreferrer"><span class="material-symbols-outlined">send</span> Send on WhatsApp</a>
-      <button type="button" class="cab-btn" data-copy="<?= $h($link) ?>"><span class="material-symbols-outlined">content_copy</span> <span>Copy link</span></button></div>
-    <?php else: $in = $login && $login->pin_hash !== null; ?>
-    <p class="cab-muted mb-4"><?= $in ? 'Signed in with ' . $h($v->phone) . ($login->last_seen_at ? '. App last opened ' . date('j M, g:i a', strtotime($login->last_seen_at)) : '') . '.' : 'They have no sign-in yet. They will use the number ' . $h($v->phone) . '.' ?></p>
-    <form method="post" action="<?= $at ?>/link"<?= $in ? ' data-ask="Make a new link? They are signed out until they open it. Do this if they forgot the PIN or lost the phone."' : '' ?>><?= $hid ?><button class="cab-btn<?= $in ? '' : ' go' ?>"><?= $in ? 'New link (forgot PIN or lost phone)' : 'Make their sign-in link' ?></button></form>
+    <?php elseif ($login && $login->pin_hash !== null): ?>
+    <p class="cab-muted mb-4">Uses the app with <?= $h($v->phone) ?><?= $login->last_seen_at ? '. Last opened ' . date('j M, g:i a', strtotime($login->last_seen_at)) : '' ?>.</p>
+    <form method="post" target="_blank" action="<?= $at ?>/send" data-ask="Did they lose the phone or forget the PIN? The old sign-in stops, and WhatsApp opens with a new link."><?= $hid ?><input type="hidden" name="new" value="1"><button class="cab-btn">New link (forgot PIN or lost phone)</button></form>
+    <?php else: ?>
+    <p class="cab-muted mb-4"><?= $link ? 'Not opened yet. The link works once, until ' . date('j M, g:i a', strtotime($login->link_until)) . '.' : 'WhatsApp opens with a message for ' . $h($v->phone) . '. They open the link on their phone and choose a PIN.' ?></p>
+    <div class="flex gap-2 flex-wrap"><form method="post" target="_blank" action="<?= $at ?>/send"><?= $hid ?><button class="cab-btn go"><span class="material-symbols-outlined">send</span> <?= $link ? 'Send again' : 'Send on WhatsApp' ?></button></form>
+      <?php if ($link): ?><button type="button" class="cab-btn" data-copy="<?= $h($link) ?>"><span class="material-symbols-outlined">content_copy</span> <span>Copy link</span></button><?php endif; ?></div>
     <?php endif; ?>
   </section>
 
@@ -122,7 +121,11 @@ $view = fn(?object $f, string $none): string => $f ? '<a class="cab-link" href="
   <?php endif; ?>
 
   <section class="cab-card p-6" id="details">
-    <h2 class="cab-h mb-4"><?= $v ? 'Details' : 'Add the vendor' ?></h2>
+    <h2 class="cab-h<?= $v ? '' : ' mb-4' ?>"><?= $v ? 'Details' : 'Add the vendor' ?></h2>
+    <?php if ($v): $mine = array_filter($cabs, fn($c) => (int) ($c->vendor_id ?? 0) === (int) $v->id); ?>
+    <p class="cab-muted mb-4"><?= $h(implode(', ', array_filter([$v->phone, $v->contact_name, $v->address]))) ?>. <?= $mine ? 'Runs ' . $h(implode(', ', array_map(fn($c) => $c->vehicle_no ?: $c->owner_name, $mine))) . '.' : '<b>No cab is ticked yet.</b>' ?></p>
+    <details<?= $error || !$mine || array_filter($cabs, fn($c) => empty($c->vendor_id)) ? ' open' : '' ?>><summary class="cab-link">Change details or cabs</summary><div class="pt-4">
+    <?php endif; ?>
     <?php if ($error): ?><div class="cab-msg bad" role="alert"><span class="material-symbols-outlined">error</span><span><?= $h($error) ?></span></div><?php endif; ?>
     <form method="post" action="/cabs/vendor/save" class="cab-form">
       <?= $hid ?><input type="hidden" name="id" value="<?= $v ? (int) $v->id : '' ?>">
@@ -135,14 +138,15 @@ $view = fn(?object $f, string $none): string => $f ? '<a class="cab-link" href="
         <div class="cab-f"><label for="v-tax">PAN or GST number <span class="opt">(optional)</span></label><input id="v-tax" name="tax_no" class="cab-in" maxlength="40" value="<?= $g('tax_no') ?>"></div>
       </div>
       <div class="cab-f"><label for="v-address">Address <span class="opt">(optional)</span></label><input id="v-address" name="address" class="cab-in" maxlength="255" value="<?= $g('address') ?>"></div>
-      <fieldset class="cab-f"><legend style="font-weight:600;margin-bottom:6px">Their cabs</legend>
+      <fieldset class="cab-f" id="their-cabs"><legend style="font-weight:600;margin-bottom:6px">Their cabs</legend>
         <?php if (!$cabs): ?><p class="cab-muted">No cab yet. <a class="cab-link" href="/cabs/cab/new">Add a cab</a> first, then tick it here.</p><?php endif; ?>
         <?php foreach ($cabs as $id => $c): $on = $old !== null ? in_array((string) $id, array_map('strval', $old['cabs_on'] ?? []), true) : ($v ? (int) ($c->vendor_id ?? 0) === (int) $v->id : count($cabs) === 1 && !$c->vendor_id); ?>
-        <label class="flex gap-3 items-center" style="min-height:40px;font-weight:500"><input type="checkbox" name="cabs[]" value="<?= $id ?>" style="width:20px;height:20px"<?= $on ? ' checked' : '' ?>> <?= $h(CabService::cabLabel($c)) ?><?= $c->vendor_id && (!$v || (int) $c->vendor_id !== (int) $v->id) ? ' <span class="cab-muted">(with ' . $h($all[(int) $c->vendor_id]->name ?? 'another vendor') . ' now)</span>' : '' ?></label>
+        <label class="flex gap-3 items-center" style="min-height:40px;font-weight:500"><input type="checkbox" name="cabs[]" value="<?= $id ?>" style="width:20px;height:20px"<?= $on ? ' checked' : '' ?>> <?= $h(CabService::cabLabel($c)) ?><?= !$c->vendor_id ? ($v ? ' <span class="cab-muted">(no vendor yet)</span>' : '') : (!$v || (int) $c->vendor_id !== (int) $v->id ? ' <span class="cab-muted">(with ' . $h($all[(int) $c->vendor_id]->name ?? 'another vendor') . ' now)</span>' : '') ?></label>
         <?php endforeach; ?>
       </fieldset>
       <div><button class="cab-btn go"><?= $v ? 'Save changes' : 'Add the vendor' ?></button></div>
     </form>
+    <?php if ($v): ?></div></details><?php endif; ?>
   </section>
   <?php if ($v && $v->active): ?>
   <form method="post" action="<?= $at ?>/off" data-ask="Switch off <?= $h($v->name) ?>? They are signed out at once and can't see your staff any more. The cab's record and bills stay."><?= $hid ?><button class="cab-btn bad"><span class="material-symbols-outlined">block</span> Switch off this vendor</button></form>

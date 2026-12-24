@@ -1,6 +1,6 @@
 <?php
 /**
- * One cab: its drivers and their links, rate and times, and the details printed on the bill.
+ * One cab: its name and number, its drivers and their links, rate and times.
  *
  * @var object      $cab
  * @var array       $plans    oldest first
@@ -20,7 +20,7 @@ $num   = fn($v) => rtrim(rtrim(number_format((float) $v, 2, '.', ''), '0'), '.')
 $esc   = fn($v): string => htmlspecialchars((string) (is_array($v) ? '' : $v), ENT_QUOTES, 'UTF-8');
 $clock = fn(string $t): string => date('g:i a', strtotime("2000-01-01 {$t}"));
 $title = CabService::cabLabel($cab);
-$sub   = $cab->active ? "The driver's app, the rate and times, and the details on the bill." : 'This cab is not in use.';
+$sub   = $cab->active ? "Its name, the rate and times, and who drives it." : 'This cab is not in use.';
 $action = '<div class="flex gap-2 flex-wrap"><a href="/cabs/list" class="cab-btn"><span class="material-symbols-outlined">arrow_back</span> All cabs</a><a href="/cabs?cab=' . (int) $cab->id . '" class="cab-btn">Open its record</a></div>';
 require __DIR__ . '/_top.php';
 $WA = ['pa' => 'ਸਤ ਸ੍ਰੀ ਅਕਾਲ %s ਜੀ। ਕੈਬ ਦੀ ਪਿਕ ਅਤੇ ਡਰਾਪ ਭਰਨ ਲਈ ਇਹ ਖੋਲ੍ਹੋ: %s', 'hi' => 'नमस्ते %s जी। कैब की पिक और ड्रॉप भरने के लिए इसे खोलें: %s', 'en' => 'Hello %s. Open this to fill in your cab pick-up and drop: %s'];
@@ -40,6 +40,26 @@ $driverForm = function (?object $d, string $name = '', string $phone = '') use (
 <?php };
 ?>
   <div class="cab-stack">
+  <?php $v = $part === 'details' && $old !== null ? $old : (array) $cab; $g = fn(string $k): string => $esc($v[$k] ?? ''); ?>
+  <section class="cab-card p-6">
+    <h2 class="cab-h">Name and number</h2>
+    <form method="post" action="<?= $at ?>" class="cab-form">
+      <?= $hid ?><?php $msg('details'); ?>
+      <div class="cab-two">
+        <div class="cab-f"><label for="c-owner">Cab company or owner</label><input id="c-owner" name="owner_name" class="cab-in" maxlength="120" value="<?= $g('owner_name') ?>" required><small>This name is shown everywhere, also on the bill.</small></div>
+        <div class="cab-f"><label for="c-no">Cab number</label><input id="c-no" name="vehicle_no" class="cab-in" maxlength="40" value="<?= $g('vehicle_no') ?>"></div>
+      </div>
+      <details><summary class="cab-link">More for the bill</summary><div class="cab-form" style="padding-top:14px">
+      <div class="cab-two">
+        <div class="cab-f"><label for="c-phone">Owner's phone <span class="opt">(optional)</span></label><input id="c-phone" name="phone" class="cab-in" maxlength="40" value="<?= $g('phone') ?>" inputmode="tel"></div>
+        <div class="cab-f"><label for="c-pay">How to pay them <span class="opt">(optional)</span></label><input id="c-pay" name="pay_details" class="cab-in" maxlength="255" value="<?= $g('pay_details') ?>" placeholder="UPI ID, or bank and account number"></div>
+      </div>
+      <div class="cab-f"><label for="c-address">Address <span class="opt">(optional)</span></label><input id="c-address" name="address" class="cab-in" maxlength="255" value="<?= $g('address') ?>"></div>
+      </div></details>
+      <div><button class="cab-btn">Save</button></div>
+    </form>
+  </section>
+
   <section class="cab-card p-6" id="drivers">
     <h2 class="cab-h"><?= count($drivers) > 1 ? 'Drivers' : 'Driver' ?></h2>
     <p class="cab-muted mb-4">The link is the driver's key to the app, so send it only to them. No password is needed, and it doesn't open the CRM.</p>
@@ -107,24 +127,6 @@ $driverForm = function (?object $d, string $name = '', string $phone = '') use (
       <div><button class="cab-btn<?= $plans ? '' : ' go' ?>">Save rate and times</button></div>
     </form>
     <?php if ($plans): ?></details><p class="cab-muted mt-4" style="font-size:14px">Only one week or one day is different? Change those days on the Cab record instead.</p><?php endif; ?>
-  </section>
-
-  <?php $v = $part === 'details' && $old !== null ? $old : (array) $cab; $g = fn(string $k): string => $esc($v[$k] ?? ''); ?>
-  <section class="cab-card p-6">
-    <h2 class="cab-h">Details on the bill</h2>
-    <form method="post" action="<?= $at ?>" class="cab-form">
-      <?= $hid ?><?php $msg('details'); ?>
-      <div class="cab-two">
-        <div class="cab-f"><label for="c-owner">Cab owner</label><input id="c-owner" name="owner_name" class="cab-in" maxlength="120" value="<?= $g('owner_name') ?>" required></div>
-        <div class="cab-f"><label for="c-no">Cab number</label><input id="c-no" name="vehicle_no" class="cab-in" maxlength="40" value="<?= $g('vehicle_no') ?>"></div>
-      </div>
-      <div class="cab-two">
-        <div class="cab-f"><label for="c-phone">Owner's phone <span class="opt">(optional)</span></label><input id="c-phone" name="phone" class="cab-in" maxlength="40" value="<?= $g('phone') ?>" inputmode="tel"></div>
-        <div class="cab-f"><label for="c-pay">How to pay them <span class="opt">(optional)</span></label><input id="c-pay" name="pay_details" class="cab-in" maxlength="255" value="<?= $g('pay_details') ?>" placeholder="UPI ID, or bank and account number"></div>
-      </div>
-      <div class="cab-f"><label for="c-address">Address <span class="opt">(optional)</span></label><input id="c-address" name="address" class="cab-in" maxlength="255" value="<?= $g('address') ?>"></div>
-      <div><button class="cab-btn">Save details</button></div>
-    </form>
   </section>
 
   <?php if ($cab->active): ?>

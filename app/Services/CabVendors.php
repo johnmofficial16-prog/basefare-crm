@@ -334,7 +334,7 @@ class CabVendors
                 }
                 if (abs($new - $now) < 0.005) {
                     $set += ['vendor_state' => 'ok', 'vendor_note' => ''];
-                    $this->tellOffice($vendor, "{$u->name} can use the cab", "{$vendor->name} accepted. Now send them their sign-in link.");
+                    self::bell("{$u->name} can use the cab", "{$vendor->name} said yes. Now send {$u->name} the app.", '/cabs/users');
                 } else {
                     DB::table('cab_charge_asks')->insert(['cab_id' => $cab->id, 'cab_user_id' => $u->id, 'rate_now' => $now, 'rate_new' => $new, 'state' => 'pending', 'created_at' => date('Y-m-d H:i:s')]);
                     $set += ['vendor_state' => 'charge', 'vendor_note' => ''];

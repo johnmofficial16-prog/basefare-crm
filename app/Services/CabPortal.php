@@ -51,7 +51,7 @@ class CabPortal
         return DB::table('cab_users as u')->leftJoin('users as s', 's.id', '=', 'u.user_id')->where('u.cab_id', $cabId)->where('u.vendor_state', 'ok')
             ->where(fn($q) => $q->whereNull('u.user_id')->orWhere(fn($w) => $w->where('s.status', 'active')->whereNull('s.deleted_at')))
             ->where('u.starts_on', '<=', $day)->where(fn($q) => $q->whereNull('u.ends_on')->orWhere('u.ends_on', '>=', $day))
-            ->orderBy('u.name')->orderBy('u.id')->get(['u.id', 'u.name', 'u.area', 'u.phone'])->keyBy('id')->all();
+            ->orderBy('u.name')->orderBy('u.id')->get(['u.*'])->keyBy('id')->all();
     }
 
     private function off(array $ids, string $day, string $leg): array
@@ -105,7 +105,7 @@ class CabPortal
             ->where(fn($q) => $q->whereNull('u.ends_on')->orWhere('u.ends_on', '>=', CabService::addDays($today, -1)))->orderBy('u.name')->orderBy('u.id')->get(['u.*'])
             ->filter(fn($u) => CabLogin::stillRides($u))->all() : [];
         foreach ($rows as $u) {
-            $one = ['id' => (int) $u->id, 'cab' => (int) $u->cab_id, 'name' => $u->name, 'area' => $u->area, 'phone' => $u->phone, 'from' => $u->starts_on > $today ? $u->starts_on : null, 'state' => $u->vendor_state];
+            $one = ['id' => (int) $u->id, 'cab' => (int) $u->cab_id, 'name' => $u->name, 'area' => $u->area, 'phone' => $u->phone, 'phone2' => $u->phone2 ?? '', 'from' => $u->starts_on > $today ? $u->starts_on : null, 'state' => $u->vendor_state];
             if ($u->vendor_state === 'ok') {
                 $people[] = $one;
             } else {
@@ -163,38 +163,40 @@ class CabPortal
         }
     }
 
-    /** Staff: not coming, or coming after all. */
+    /** Staff: not coming, or coming after all. $leg: pick, drop, or both = what is still to come of that cab day. */
     public function cancel(object $login, mixed $day, mixed $leg, bool $off, ?int $now = null): void
     {
         $now ??= time();
-        $u = $login->owner;
-        $hit = null;
+        $u   = $login->owner;
+        $hit = $gone = [];
         foreach ($login->kind === 'staff' ? $this->trips($u->cab, 8, $now) : [] as $t) {
-            if ($t['day'] === $day && $t['leg'] === $leg && $day >= $u->starts_on && ($u->ends_on === null || $day <= $u->ends_on)) {
-                $hit = $t;
+            if ($t['day'] === $day && ($leg === 'both' || $t['leg'] === $leg) && $day >= $u->starts_on && ($u->ends_on === null || $day <= $u->ends_on)) {
+                $t['at'] > $now ? $hit[$t['leg']] = $t['at'] : $gone[] = $t['leg'];
             }
         }
         if (!$hit) {
-            throw new \DomainException('@gone');
-        }
-        if ($hit['at'] <= $now) {
-            throw new \DomainException('@late');
+            throw new \DomainException($gone ? '@late' : '@gone');
         }
         self::notTooMany('cab_rider_cancel', 'cab_users', (int) $u->id, 30);
-        $key  = ['cab_user_id' => $u->id, 'day' => $day, 'leg' => $leg];
-        $done = $off ? DB::table('cab_cancels')->insertOrIgnore($key + ['created_at' => date('Y-m-d H:i:s')]) : DB::table('cab_cancels')->where($key)->delete();
-        if ($done !== 1) {
-            return;   // already so: the button was pressed twice
+        foreach (array_keys($hit) as $l) {
+            $key = ['cab_user_id' => $u->id, 'day' => $day, 'leg' => $l];
+            if (($off ? DB::table('cab_cancels')->insertOrIgnore($key + ['created_at' => date('Y-m-d H:i:s')]) : DB::table('cab_cancels')->where($key)->delete()) !== 1) {
+                unset($hit[$l]);   // already so: the button was pressed twice
+            }
         }
-        $this->svc->log((int) ($u->user_id ?? 0), 'cab_rider_cancel', 'cab_users', (int) $u->id, ['name' => $u->name, 'day' => $day, 'leg' => $leg, 'coming' => !$off]);
+        if (!$hit) {
+            return;
+        }
+        $what = count($hit) === 2 ? 'both' : array_key_first($hit);
+        $this->svc->log((int) ($u->user_id ?? 0), 'cab_rider_cancel', 'cab_users', (int) $u->id, ['name' => $u->name, 'day' => $day, 'leg' => $what, 'coming' => !$off]);
         if ($v = $this->vendors->forCab($u->cab)) {
-            CabLogin::tell('vendor', [(int) $v->id], $off ? 'off' : 'on', ['name' => $u->name, 'leg' => $leg, 'at' => $hit['at']]);
+            CabLogin::tell('vendor', [(int) $v->id], $off ? 'off' : 'on', ['name' => $u->name, 'leg' => $what, 'at' => min($hit)]);
         }
     }
 
     /**
      * Vendor: the cab is late, another one is coming, or there is none today.
-     * @return array{sent: int, call: list<array{name: string, phone: string}>} how many phones took the alert, and who must be called
+     * @return array{sent: int, call: list<array{name: string, phone: string, phone2: string}>} how many phones took the alert, and who must be called
      */
     public function problem(object $login, array $in, ?int $now = null): array
     {
@@ -241,7 +243,7 @@ class CabPortal
             $this->vendors->tellOffice($v, ['none' => 'No cab from ' . $v->name, 'other' => 'Another cab is coming', 'msg' => $v->name . ' wrote to the staff'][$what], ($trip['leg'] === 'pick' ? 'Pick-up' : 'Drop') . ', ' . date('D j M, g:i a', $trip['at'])
                 . ($what === 'other' ? ': ' . trim($data['plate'] . ', ' . $data['driver'], ', ') : '') . ($data['text'] !== '' ? '. ' . $data['text'] : ''));
         }
-        return ['sent' => count($got), 'call' => array_values(array_map(fn($u) => ['name' => $u->name, 'phone' => $u->phone], array_diff_key($to, array_flip($got))))];
+        return ['sent' => count($got), 'call' => array_values(array_map(fn($u) => ['name' => $u->name, 'phone' => $u->phone, 'phone2' => $u->phone2 ?? ''], array_diff_key($to, array_flip($got))))];
     }
 
     private function ownDriver(object $v, int $id): object

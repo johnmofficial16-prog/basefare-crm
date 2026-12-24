@@ -2,6 +2,7 @@
 
 namespace App\Controllers;
 
+use App\Services\CabLogin;
 use App\Services\CabRecord;
 use App\Services\CabService;
 use App\Services\CabVendors;
@@ -43,6 +44,10 @@ class CabController
         'nocab'   => 'The vendor told staff there was no cab that day.',
         'nostaff' => 'Nobody on the cab list clocked in that day.',
     ];
+
+    /** Why some of several days were left alone: one, more than one. */
+    private const LEFT = ['billed' => ['already billed', 'already billed'], 'before' => ["before the cab's first rate", "before the cab's first rate"], 'filled' => ['already filled in', 'already filled in'],
+        'off' => ['day off', 'days off'], 'later' => ['not over yet', 'not over yet']];
 
     public const STATUS = ['full' => 'Full day', 'half' => 'Half day', 'none' => 'No cab', 'check' => 'To check', 'missing' => 'Not filled in', 'open' => 'Under way',
         'next' => '', 'off' => 'Day off', 'holiday' => 'Holiday', 'before' => ''];
@@ -220,8 +225,10 @@ class CabController
         $b = self::form($request);
         try {
             $n  = $this->rec->setDays((int) ($b['cab'] ?? 0), $b['from'] ?? '', $b['to'] ?? '', $b['do'] ?? '', $b, $this->uid());
-            $ok = $n['done'] === 0 ? 'Nothing needed changing.' : 'Saved for ' . $n['done'] . ($n['done'] === 1 ? ' day.' : ' days.');
-            return $this->go($response, self::back($b, CabService::date($b['from'] ?? '')), $ok . ($n['kept'] ? " {$n['kept']} left as " . ($n['kept'] === 1 ? 'it was.' : 'they were.') : ''));
+            $as = ['full' => 'full day', 'none' => 'no cab', 'off' => 'day off', 'holiday' => 'holiday', 'normal' => 'the cab runs at its usual times', 'times' => 'new times'][$b['do']];
+            $ok = $n['done'] === 0 ? 'Nothing was changed.' : 'Saved for ' . $n['done'] . ($n['done'] === 1 ? ' day: ' : ' days: ') . $as . '.';
+            $left = implode(', ', array_map(fn($k, $c) => $c . ' ' . self::LEFT[$k][$c === 1 ? 0 : 1], array_keys($n['why']), $n['why']));
+            return $this->go($response, self::back($b, CabService::date($b['from'] ?? '')), $ok . ($left !== '' ? " Left as they were: {$left}. To change one of those, click the day." : ''));
         } catch (\DomainException $e) {
             return $this->go($response, self::back($b, null), null, $e->getMessage());
         }
@@ -257,7 +264,11 @@ class CabController
         } catch (\DomainException $e) {
             return $this->view($response, 'cab_new.php', ['tab' => 'cabs', 'old' => $b, 'error' => $e->getMessage()])->withStatus(422);
         }
-        return $this->go($response, '/cabs/cab/' . $id . '#drivers', trim($b['driver'] ?? '') !== '' ? 'Cab added. Now send the driver their link.' : 'Cab added. Now add the driver.');
+        if (trim($b['driver'] ?? '') !== '') return $this->go($response, '/cabs/cab/' . $id . '#drivers', 'Cab added. Now send the driver their link.');
+        $vendors = CabVendors::ready() ? DB::table('cab_vendors')->where('active', 1)->pluck('name', 'id')->all() : [];
+        if (CabVendors::ready() && !$vendors) return $this->go($response, '/cabs/vendor?v=new', 'Cab added. Now add the company that runs it.');
+        if (count($vendors) === 1) return $this->go($response, '/cabs/vendor?v=' . array_key_first($vendors) . '#their-cabs', 'Cab added. If it belongs to ' . reset($vendors) . ', tick it under "Their cabs" and save.');
+        return $this->go($response, '/cabs/cab/' . $id . '#drivers', 'Cab added. Now add the driver.');
     }
 
     public function cab(Request $request, Response $response, array $args): Response
@@ -354,7 +365,8 @@ class CabController
     public function users(Request $request, Response $response): Response
     {
         if ($r = $this->denied($response)) return $r;
-        return $this->view($response, 'users.php', ['tab' => 'users', 'users' => $this->svc->allUsers(), 'cabs' => $this->svc->cabs(), 'logins' => CabVendors::ready() ? DB::table('cab_logins')->where('kind', 'staff')->get()->keyBy('ref_id')->all() : null]);
+        return $this->view($response, 'users.php', ['tab' => 'users', 'users' => $this->svc->allUsers(), 'cabs' => $this->svc->cabs(), 'logins' => CabVendors::ready() ? DB::table('cab_logins')->where('kind', 'staff')->get()->keyBy('ref_id')->all() : null,
+            'vendors' => CabVendors::ready() ? DB::table('cab_vendors')->pluck('name', 'id')->all() : []]);
     }
 
     public function userForm(Request $request, Response $response, array $args): Response
@@ -362,7 +374,7 @@ class CabController
         if ($r = $this->denied($response)) return $r;
         $id   = isset($args['id']) ? (int) $args['id'] : null;
         $user = $id !== null ? $this->svc->user($id) : null;
-        if ($id !== null && !$user) return $this->go($response, '/cabs/users', null, 'That cab user was not found.');
+        if ($id !== null && !$user) return $this->go($response, '/cabs/users', null, 'That person was not found.');
         if (!$this->svc->cabs(true) && $id === null) return $this->go($response, '/cabs/cab/new', null, 'Add the cab first. Then you can add the people who use it.');
         return $this->showUserForm($response, $user, null, null);
     }
@@ -377,24 +389,25 @@ class CabController
         if ($r = $this->denied($response)) return $r;
         $id   = isset($args['id']) ? (int) $args['id'] : null;
         $user = $id !== null ? $this->svc->user($id) : null;
-        if ($id !== null && !$user) return $this->go($response, '/cabs/users', null, 'That cab user was not found.');
+        if ($id !== null && !$user) return $this->go($response, '/cabs/users', null, 'That person was not found.');
         $b = self::form($request);
         try {
-            $this->svc->saveUser($id, $b, $this->uid());
+            $u = $this->svc->user($this->svc->saveUser($id, $b, $this->uid()));
         } catch (\DomainException $e) {
             return $this->showUserForm($response, $user, $b, $e->getMessage())->withStatus(422);
         }
         $name = ($b['name'] ?? '') !== '' ? $b['name'] : 'Cab user';
         unset($_SESSION['cab_waiting']);
         if ($id === null && !empty($b['another'])) return $this->go($response, '/cabs/users/new', $name . ' added. Add the next person.');
-        return $this->go($response, '/cabs/users', $id === null ? $name . ' added.' : 'Changes saved.');
+        $next = !CabVendors::ready() || !$u ? '' : ($u->vendor_state === 'ask' ? ' The vendor is asked if there is a seat.' : (CabLogin::phoneKey($u->phone) === null ? ' Add their mobile number, then you can send them the app.' : ' Now send them the app.'));
+        return $this->go($response, '/cabs/users', $id === null ? $name . ' added.' . $next : 'Changes saved.');
     }
 
     public function deleteUser(Request $request, Response $response, array $args): Response
     {
         if ($r = $this->denied($response)) return $r;
         $this->svc->deleteUser((int) $args['id'], $this->uid());
-        return $this->go($response, '/cabs/users', 'Removed from the cab list.');
+        return $this->go($response, '/cabs/users', 'Removed from the list.');
     }
 
     // ── Bills ────────────────────────────────────────────────────────────────

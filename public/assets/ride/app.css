@@ -35,6 +35,7 @@ noscript p { padding: 40px 24px; font-size: 20px; text-align: center; }
 .ln.h { background: var(--wash); }
 .ln.h b { font-size: 20px; font-weight: 800; }
 .ln.red > :first-child, .ln.red b { color: var(--red); }
+.ln.top { border-top: 1.5px solid var(--rule); }
 .ln.x b { text-decoration: line-through; color: var(--mute); font-weight: 600; }
 button.ln:active, a.ln:active { background: var(--wash); }
 a.ln { text-decoration: none; color: inherit; }
@@ -79,11 +80,15 @@ select.in { background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3
 .in:focus { border-color: var(--blue); outline: 3px solid #cdd9f4; outline-offset: 0; }
 .in.pin { letter-spacing: .5em; font-size: 26px; text-align: center; }
 .err { background: var(--red-l); color: #7d1811; font-weight: 600; border-radius: 8px; padding: 11px 14px; line-height: 1.35; }
-.opts { display: grid; border-top: 1.5px solid var(--rule); margin: 0 -16px; }
-.opts label { font-weight: 500; } .opts input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.dot { width: 26px; height: 26px; border-radius: 50%; border: 2.5px solid var(--blue); display: grid; place-items: center; }
-.opts input:checked ~ .ln .dot::after { content: ''; width: 13px; height: 13px; border-radius: 50%; background: var(--blue); }
-.opts input:checked ~ .ln { background: var(--wash); } .opts input:focus-visible ~ .ln { outline: 3px solid #5f86e0; outline-offset: -3px; }
+.hint { font-size: 16px; color: var(--mute); line-height: 1.35; }
+
+/* One question, big answers */
+.q { font-size: 25px; line-height: 1.2; font-weight: 800; padding: 22px 16px 12px; }
+.pick { border-top: 1.5px solid var(--rule); } .pick .ln { min-height: 74px; } .pick .ln b { font-size: 20px; }
+.yn { grid-template-columns: 1fr 1fr; padding-bottom: 22px; } .bd .yn { padding-top: 6px; } .yn .bt { min-height: 74px; font-size: 21px; }
+.mins { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 4px 16px; }
+.mins button { min-height: 76px; border: 2px solid var(--blue); border-radius: 9px; color: var(--blue); font-size: 30px; font-weight: 800; text-align: center; font-variant-numeric: tabular-nums; }
+.mins button:active { background: var(--blue); color: #fff; }
 .chips { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; margin-top: 6px; }
 .chips button { min-height: 50px; border: 2px solid var(--blue); border-radius: 8px; font-weight: 700; font-size: 19px; text-align: center; color: var(--blue); }
 .chips [aria-pressed="true"] { background: var(--blue); color: #fff; }

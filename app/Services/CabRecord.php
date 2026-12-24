@@ -209,7 +209,7 @@ class CabRecord
     {
         $plan = self::planOn($plans, $day);
         if (!$plan) {
-            return ['state' => 'before', 'name' => '', 'rate' => 0.0, 'pickAt' => null, 'dropAt' => null, 'pickOpen' => null, 'dropOpen' => null, 'own' => false, 'ownTimes' => false];
+            return ['state' => 'before', 'name' => '', 'rate' => 0.0, 'pickAt' => null, 'dropAt' => null, 'pickOpen' => null, 'dropOpen' => null, 'own' => false, 'ownTimes' => false, 'usualOff' => false];
         }
         $times = $own && $own->pick_time !== null && $own->drop_time !== null ? $own : $plan;
         $pick  = strtotime("{$day} {$times->pick_time}");
@@ -220,7 +220,7 @@ class CabRecord
         $says = $own && ($own->kind !== 'run' || $own->pick_time === null || $own->name === self::FORCED);
         [$state, $name] = $says ? [$own->kind, $own->kind === 'run' ? '' : $own->name] : ($holiday !== null ? ['holiday', $holiday] : [$usual ? 'off' : 'run', '']);
         return ['state' => $state, 'name' => $name, 'rate' => round((float) $plan->rate, 2), 'pickAt' => $pick, 'dropAt' => $drop,
-            'pickOpen' => $pick - self::OPEN_BEFORE, 'dropOpen' => max($pick, $drop - self::OPEN_BEFORE), 'own' => (bool) $own, 'ownTimes' => $times === $own];
+            'pickOpen' => $pick - self::OPEN_BEFORE, 'dropOpen' => max($pick, $drop - self::OPEN_BEFORE), 'own' => (bool) $own, 'ownTimes' => $times === $own, 'usualOff' => $usual || $holiday !== null];   // by the week or the holiday list, whatever was said about this one day
     }
 
     /**
@@ -462,7 +462,10 @@ class CabRecord
 
     /**
      * Several days at once. Billed days, and days already settled with a ride, are left alone.
-     * @return array{done: int, kept: int}
+     * "The cab runs", with or without other times, also turns on days the office had marked off by hand, but only from
+     * today on: turning on one that is over would make it unfilled, or paid. The usual weekly day off and holidays stay
+     * off, and one of those that was switched on by hand stays on.
+     * @return array{done: int, kept: int, why: array<string, int>} why = how many were left alone, by reason (CabController::LEFT)
      */
     public function setDays(int $cabId, mixed $from, mixed $to, string $do, array $in, int $by): array
     {
@@ -485,22 +488,35 @@ class CabRecord
             if (!$cab) {
                 throw new \DomainException('That cab was not found.');
             }
-            $done = $kept = 0;
+            $done  = $kept = 0;
+            $why   = [];
+            $today = date('Y-m-d');
             foreach ($this->days($cab, $from, $to) as $d => $x) {
-                $blank   = $x['run'] === null || ($x['run']->pay === null && $x['run']->pick === null && $x['run']->dropoff === null);
-                $fills   = isset(self::SHARE[$do]);
-                $skip    = $x['lock'] !== null || $x['state'] === 'before' || ($do === 'times' && $x['state'] !== 'run') || ($fills ? !$blank || $x['state'] !== 'run' || time() < $x['pickOpen'] : !$blank && in_array($x['status'], ['full', 'half'], true));
-                if ($skip) {
+                $blank  = $x['run'] === null || ($x['run']->pay === null && $x['run']->pick === null && $x['run']->dropoff === null);
+                $fills  = isset(self::SHARE[$do]);
+                $opens  = $d >= $today && !$x['usualOff'] && ($do === 'normal' || ($do === 'times' && $x['state'] === 'off'));
+                $closed = $x['state'] !== 'run' && !$opens && $do !== 'off' && $do !== 'holiday';
+                $left   = match (true) {
+                    $x['lock'] !== null      => 'billed',
+                    $x['state'] === 'before' => 'before',
+                    $fills && !$blank        => 'filled',
+                    $closed                  => 'off',
+                    $fills && time() < $x['pickOpen'] => 'later',
+                    !$fills && !$blank && in_array($x['status'], ['full', 'half'], true) => 'filled',
+                    default => null,
+                };
+                if ($left !== null) {
                     $kept++;
+                    $why[$left] = ($why[$left] ?? 0) + 1;
                     continue;
                 }
-                $this->apply($cabId, $d, $x, $do, $in, $by, true);
+                $this->apply($cabId, $d, $x, $do, $in, $by, !($do === 'normal' && $x['usualOff']));   // switched on by hand: written down again, or it would be off
                 $done++;
             }
             if ($done) {
                 $this->svc->log($by, 'cab_days_set', 'cabs', $cabId, ['from' => $from, 'to' => $to, 'as' => $do, 'done' => $done, 'kept' => $kept]);
             }
-            return ['done' => $done, 'kept' => $kept];
+            return ['done' => $done, 'kept' => $kept, 'why' => $why];
         });
     }
 

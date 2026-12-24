@@ -7,14 +7,20 @@
 
   // ── Messages ───────────────────────────────────────────────────────────
   var toastTimer;
-  function toast(text) {
+  function toast(text, good) {
     var t = $('.cab-toast');
     if (!t) { t = document.createElement('div'); t.className = 'cab-toast'; t.setAttribute('role', 'alert'); document.body.appendChild(t); }
-    t.textContent = text;
+    t.textContent = text; t.classList.toggle('ok', !!good);
     t.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { t.hidden = true; }, 6000);
   }
+
+  // A page that opens further down, at its drivers or details, has its message out of sight: say it there too
+  var note = $('.cab-head ~ .cab-msg.ok, .cab-head ~ .cab-msg.bad');
+  if (note && location.hash) window.addEventListener('load', function () {
+    setTimeout(function () { if (note.getBoundingClientRect().bottom < 0) toast(note.lastElementChild.textContent, note.classList.contains('ok')); }, 150);
+  });
 
   function post(url, data) {
     return fetch(url, {
@@ -45,6 +51,11 @@
     $('[data-yes]', d).addEventListener('click', function () { d.close(); yes(); });
     d.showModal();
   }
+  var away = false, typing = false;
+  var again = function () { if (away && !typing && !document.hidden) { away = false; location.reload(); } };
+  document.addEventListener('input', function () { typing = true; });
+  document.addEventListener('visibilitychange', again);
+  window.addEventListener('focus', again);
   document.addEventListener('submit', function (e) {
     var f = e.target;
     if (f.id === 'cab-make') return;
@@ -53,6 +64,7 @@
       ask(f.getAttribute('data-ask'), function () { f.dataset.sure = '1'; f.requestSubmit ? f.requestSubmit() : f.submit(); });
       return;
     }
+    if (f.target === '_blank') { away = true; delete f.dataset.sure; return; }
     if (f.method === 'post') {
       if (f.dataset.sent) { e.preventDefault(); return; }   // a second click never sends it twice
       f.dataset.sent = '1';
@@ -128,21 +140,39 @@
       var m = e.target.closest('[data-more]'), b = m && $('button[name="do"]', m);
       if (b) b.click();
     });
-    var many = $('#s-do');
-    var when = function () { $$('[data-when]').forEach(function (w) { w.hidden = w.getAttribute('data-when') !== many.value; }); };
-    many.addEventListener('change', when); when();
-    $$('[data-set]').forEach(function (b) { b.addEventListener('click', function () { var v = b.getAttribute('data-set').split('|'); $('#s-from').value = v[0]; $('#s-to').value = v[1]; many.value = v[2]; when(); }); });
-    $('#s-from').addEventListener('change', function () { var t = $('#s-to'); if (t.value < this.value) t.value = this.value; });
+    // Several days: which days, then one press. Nothing is chosen beforehand
+    var many = $('#cab-many form'), from = $('#s-from'), to = $('#s-to'), today = from.getAttribute('data-today');
+    var nice = function (d, y) { return new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: y ? 'numeric' : undefined }); };
+    var span = function () {
+      var a = from.value, b = to.value, good = a && b && a <= b, n = good ? Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5) + 1 : 0;
+      $('#s-span').textContent = !good ? 'Choose the first and last day.' : n === 1 ? nice(a, true) + ', 1 day' : (a.slice(0, 7) === b.slice(0, 7) ? String(+a.slice(8)) : nice(a, a.slice(0, 4) !== b.slice(0, 4))) + ' to ' + nice(b, true) + ', ' + n + ' days';
+      $('[data-side="past"]', many).hidden = !good || a > today; $('[data-side="next"]', many).hidden = !good || b < today;
+    };
+    var shows = function (name) { $$('[data-more]', many).forEach(function (m) { m.hidden = m.getAttribute('data-more') !== name; }); };
+    [from, to].forEach(function (i) { i.addEventListener('input', span); });
+    from.addEventListener('change', function () { if (to.value < from.value) to.value = from.value; span(); });
+    many.addEventListener('click', function (e) { var s = e.target.closest('[data-show]'); if (s) { shows(s.getAttribute('data-show')); var i = $('[data-more="' + s.getAttribute('data-show') + '"] input', many); if (i) i.focus(); } });
+    // A wrong "full days" or "no cab" can only be put right one day at a time, so more than one day is asked about once
+    many.addEventListener('submit', function (e) {
+      var b = e.submitter, v = b && b.value;
+      if ((v !== 'full' && v !== 'none') || from.value === to.value || many.dataset.sure || !many.requestSubmit) return;
+      e.preventDefault(); e.stopPropagation();
+      ask($('#s-span').textContent + ': ' + (v === 'full' ? 'full days.' : 'no cab.'), function () { many.dataset.sure = '1'; many.requestSubmit(b); });
+    });
+    many.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault(); });   // or Enter would press the first button
+    $$('[data-set]').forEach(function (b) { b.addEventListener('click', function () { var v = b.getAttribute('data-set').split('|'); from.value = v[0]; to.value = v[1]; span(); }); });
+    span();
   }
 
   // ── Add / change a person ──────────────────────────────────────────────
   var uf = $('#cab-user-form');
   if (uf) {
-    var pick = $('#f-staff'), nm = $('#f-name'), typed = nm.value !== '' && !pick.value;
+    var pick = $('#f-staff'), nm = $('#f-name'), typed = nm.value !== '';
     nm.addEventListener('input', function () { typed = nm.value !== ''; });
     pick.addEventListener('change', function () {
       var o = pick.options[pick.selectedIndex];
-      if (o.dataset.name) { nm.value = o.dataset.name; typed = false; } else if (!typed) { nm.value = ''; nm.focus(); }
+      if (typed) return;   // their own words win
+      nm.value = o.dataset.name || ''; if (!nm.value) nm.focus();
     });
   }
 

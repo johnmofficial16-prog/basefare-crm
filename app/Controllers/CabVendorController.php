@@ -10,7 +10,7 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 
 /**
  * Office Cab, Vendor tab (admins and managers): the vendor's details and sign-in, what waits for
- * the office, the roster, papers and invoices. Also the staff's sign-ins on the Cab users page.
+ * the office, the roster, papers and invoices. Also the staff's sign-ins on the Staff page.
  */
 class CabVendorController extends CabController
 {
@@ -19,6 +19,9 @@ class CabVendorController extends CabController
     /** What went wrong with a file, in words for the office. */
     private const FILE = ['@file_none' => 'Choose a file first.', '@file_big' => 'That file is too big. The limit is 8 MB.', '@file_broken' => "The file didn't arrive in one piece. Try again.",
         '@file_type' => 'Use a PDF or a photo. A roster can also be an Excel or CSV file.', '@wait' => 'Too many files today. Try again tomorrow.'];
+
+    /** For the buttons of a page that was opened before the last update. */
+    private const OLD = 'This page has been updated, so nothing was done yet. Please press the button again.';
 
     public function __construct()
     {
@@ -74,7 +77,7 @@ class CabVendorController extends CabController
         $id  = (int) ($b['id'] ?? 0) ?: null;
         try {
             $new = $this->vendors->save($id, $b, is_array($raw['cabs'] ?? null) ? $raw['cabs'] : [], $this->uid());
-            return $this->back($response, $new, ($id ? 'Changes saved.' : 'Vendor added. Now make their sign-in link.') . ($this->vendors->left ? " A cab has changed vendor, so its drivers' links have stopped. Switch a driver on again under Cabs & drivers, and send the new link." : ''));
+            return $this->back($response, $new, ($id ? 'Changes saved.' : 'Vendor added. Now send them the app.') . ($this->vendors->left ? " A cab has changed vendor, so its drivers' links have stopped. Switch a driver on again under Cabs & drivers, and send the new link." : ''));
         } catch (\DomainException $e) {
             return $this->show($response, $this->vendors->all(), $id ? $this->vendors->get($id) : null, $b + ['cabs_on' => is_array($raw['cabs'] ?? null) ? $raw['cabs'] : []], $e->getMessage())->withStatus(422);
         }
@@ -87,17 +90,14 @@ class CabVendorController extends CabController
         $b  = self::form($request);
         try {
             switch ($args['do']) {
+                case 'send':
+                    $v = $this->vendors->get($id) ?? throw new \DomainException('That vendor was not found.');
+                    return $this->send($response, 'vendor', $v, $v->contact_name ?: $v->name, ($b['new'] ?? '') === '1');
                 case 'link':
-                    $this->svc->exclusive(function () use ($id) {
-                        $v = $this->vendors->get($id) ?? throw new \DomainException('That vendor was not found.');
-                        CabLogin::makeLink('vendor', $id, $v->phone, $this->uid());
-                        $this->svc->log($this->uid(), 'cab_login_link', 'cab_vendors', $id, ['name' => $v->name]);
-                    });
-                    $ok = 'Link made. Send it on WhatsApp.';
-                    break;
+                    throw new \DomainException(self::OLD);
                 case 'off': case 'on':
                     $this->vendors->setActive($id, $args['do'] === 'on', $this->uid());
-                    $ok = $args['do'] === 'on' ? 'The vendor is back. Make a new sign-in link for them, and switch their drivers on again.' : "The vendor is switched off and signed out, and their drivers' links have stopped. To keep the record going, switch a driver on again under Cabs & drivers and send the new link.";
+                    $ok = $args['do'] === 'on' ? 'The vendor is back. Send them the app again, and switch their drivers on again.' : "The vendor is switched off and signed out, and their drivers' links have stopped. To keep the record going, switch a driver on again under Cabs & drivers and send the new link.";
                     break;
                 default:
                     $this->vendors->decideBank($id, $args['do'] === 'bank-yes', $b['seen'] ?? '', $this->uid());
@@ -116,7 +116,7 @@ class CabVendorController extends CabController
         $v = (int) ($b['v'] ?? 0);
         try {
             $d = $this->vendors->decideCharge((int) $args['id'], $args['do'] === 'yes', $b['from'] ?? '', $this->uid());
-            return $this->back($response, $v, $args['do'] === 'yes' ? 'New charge saved from ' . CabService::nice($d['from']) . ". {$d['name']} is on the cab." . ($d['others'] ? ' The vendor is asked again about the other ' . ($d['others'] === 1 ? 'person' : $d['others'] . ' people') . ' waiting, at the new charge.' : '') . ($d['next'] ? ' From ' . CabService::nice($d['next']->from_date) . ' it is ' . CabService::inr($d['next']->rate) . ', as already planned.' : '') : "The charge stays as it was. The vendor is asked again about {$d['name']}.");
+            return $this->back($response, $v, $args['do'] === 'yes' ? 'New charge saved from ' . CabService::nice($d['from']) . ". {$d['name']} is on the cab. Now send them the app, under Staff." . ($d['others'] ? ' The vendor is asked again about the other ' . ($d['others'] === 1 ? 'person' : $d['others'] . ' people') . ' waiting, at the new charge.' : '') . ($d['next'] ? ' From ' . CabService::nice($d['next']->from_date) . ' it is ' . CabService::inr($d['next']->rate) . ', as already planned.' : '') : "The charge stays as it was. The vendor is asked again about {$d['name']}.");
         } catch (\DomainException $e) {
             return $this->back($response, $v, null, $e->getMessage());
         }
@@ -159,37 +159,35 @@ class CabVendorController extends CabController
         return $this->back($response, (int) $f->vendor_id, 'File removed.');
     }
 
-    // ── Staff sign-ins, from the Cab users page ──────────────────────────────
-
-    /** A link for everyone on a cab who has none yet. */
-    public function logins(Request $request, Response $response): Response
+    public function oldPage(Request $request, Response $response): Response
     {
-        if ($r = $this->denied($response)) return $r;
-        $done = 0;
-        $bad  = [];
-        foreach ($this->svc->allUsers() as $id => $u) {
-            $l = CabLogin::of('staff', $id);
-            if (!CabLogin::owner('staff', $id) || ($l && ($l->pin_hash !== null || CabLogin::link($l) !== null))) continue;
-            try {
-                $this->makeStaffLink($u);
-                $done++;
-            } catch (\DomainException $e) {
-                $bad[] = $u->name;
+        return $this->denied($response) ?? $this->go($response, '/cabs/users', null, self::OLD);
+    }
+
+    // ── Staff sign-ins, from the Staff page ──────────────────────────────────
+
+    /**
+     * Opens WhatsApp with the sign-in link, which is made here when there is none that still works.
+     * @param bool $new they lost the phone or forgot the PIN: the old sign-in stops and a new link is made
+     */
+    private function send(Response $response, string $kind, object $who, string $name, bool $new): Response
+    {
+        $link = $this->svc->exclusive(function () use ($kind, $who, $new) {
+            $l = CabLogin::of($kind, (int) $who->id);
+            if (!$new && $l && $l->pin_hash !== null) {
+                throw new \DomainException("{$who->name} has already opened the app. If they lost the phone or forgot the PIN, press \"New link\".");
             }
-        }
-        $no = $bad ? 'No link for ' . implode(', ', array_slice($bad, 0, 8)) . (count($bad) > 8 ? ' and ' . (count($bad) - 8) . ' more' : '') . ': check that each has their own mobile number.' : null;
-        return $this->go($response, '/cabs/users', $done ? ($done === 1 ? '1 link made.' : "{$done} links made.") . ' Now send each one on WhatsApp.' : ($no ? null : 'Everyone already has a link or is signed in.'), $no);
-    }
-
-    private function makeStaffLink(object $u): void
-    {
-        $this->svc->exclusive(function () use ($u) {
-            CabLogin::makeLink('staff', (int) $u->id, $u->phone, $this->uid());
-            $this->svc->log($this->uid(), 'cab_login_link', 'cab_users', (int) $u->id, ['name' => $u->name]);
+            if ($new || CabLogin::link($l) === null) {
+                CabLogin::makeLink($kind, (int) $who->id, $who->phone, $this->uid());
+                $this->svc->log($this->uid(), 'cab_login_link', $kind === 'vendor' ? 'cab_vendors' : 'cab_users', (int) $who->id, ['name' => $who->name]);
+                $l = CabLogin::of($kind, (int) $who->id);
+            }
+            return CabLogin::link($l) ?? throw new \DomainException('The link could not be made. Please try again.');
         });
+        return $response->withHeader('Location', self::whatsApp($name, $who->phone, $link))->withStatus(302);
     }
 
-    /** link: a new sign-in link. end: sign them out for good. ok / ask: settle an answer the vendor gave or owes. */
+    /** send: the app, on WhatsApp. end: sign them out for good. ok / ask: settle an answer the vendor gave or owes. */
     public function person(Request $request, Response $response, array $args): Response
     {
         if ($r = $this->denied($response)) return $r;
@@ -197,10 +195,12 @@ class CabVendorController extends CabController
         $to = self::form($request)['to'] ?? '';
         $to = preg_match('#^/cabs/vendor\?v=\d+$#D', $to) ? $to : '/cabs/users';
         try {
-            $u = $this->svc->user($id) ?? throw new \DomainException('That cab user was not found.');
+            $u = $this->svc->user($id) ?? throw new \DomainException('That person was not found.');
             if ($args['do'] === 'link') {
-                $this->makeStaffLink($u);
-                $ok = "Link made for {$u->name}. Send it on WhatsApp.";
+                throw new \DomainException(self::OLD);
+            }
+            if ($args['do'] === 'send') {
+                return $this->send($response, 'staff', $u, $u->name, (self::form($request)['new'] ?? '') === '1');
             } elseif ($args['do'] === 'end') {
                 $this->svc->exclusive(function () use ($id, $u) {
                     CabLogin::end('staff', $id);
@@ -209,7 +209,7 @@ class CabVendorController extends CabController
                 $ok = "{$u->name} is signed out and can't sign in any more.";
             } else {
                 $this->vendors->settlePerson($id, $args['do'], $this->uid());
-                $ok = $args['do'] === 'ok' ? "{$u->name} is on the cab." : "The vendor is asked about {$u->name} again.";
+                $ok = $args['do'] === 'ok' ? "{$u->name} is on the cab. Now send them the app" . ($to === '/cabs/users' ? '.' : ', under Staff.') : "The vendor is asked about {$u->name} again.";
             }
             return $this->go($response, $to, $ok);
         } catch (\DomainException $e) {

@@ -83,6 +83,8 @@ html[data-theme="dark"] .cab-chips a[aria-current] { color: rgb(var(--bf-white))
 .cab-facts dd { font-weight: 600; margin: 0; }
 .cab-why { background: rgb(var(--bf-amber-50)); color: rgb(var(--bf-amber-900)); border-radius: 11px; padding: 10px 14px; font-weight: 500; }
 .cab-seg3 { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid rgb(var(--bf-slate-300)); border-radius: 12px; overflow: hidden; }
+.cab-seg3.pair { grid-template-columns: repeat(2, 1fr); }
+.cab-span { font-size: 17px; font-weight: 600; margin: -4px 0; }
 .cab-seg3 button { min-height: 46px; padding: 0 8px; background: rgb(var(--bf-white)); border: 0; border-right: 1px solid rgb(var(--bf-slate-200)); font-size: 15px; font-weight: 600; color: rgb(var(--bf-slate-700)); cursor: pointer; }
 .cab-seg3 button:last-child { border-right: 0; }
 .cab-seg3 button:hover { background: rgb(var(--bf-slate-100)); }
@@ -163,6 +165,7 @@ dialog.cab-dialog::backdrop { background: rgb(20 18 14 / .45); }
 .cab-dialog h2 { font-size: 21px; margin-bottom: 6px; }
 .cab-dialog .act { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; flex-wrap: wrap; }
 .cab-toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 80; max-width: min(520px, calc(100vw - 32px)); padding: 13px 20px; border-radius: 12px; font-size: 15px; font-weight: 500; background: rgb(var(--bf-rose-700)); color: #fff; box-shadow: 0 14px 34px -10px rgb(20 18 14 / .5); }
+.cab-toast.ok { background: rgb(var(--bf-emerald-700)); }
 html[data-theme="dark"] .cab-toast { color: rgb(var(--bf-white)); }
 .cab-menu-link { display: none; }
 

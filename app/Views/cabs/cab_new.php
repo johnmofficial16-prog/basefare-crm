@@ -21,7 +21,7 @@ require __DIR__ . '/_top.php';
     <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>">
     <h2 class="cab-h">The cab</h2>
     <div class="cab-two">
-      <div class="cab-f"><label for="c-owner">Cab owner</label><input id="c-owner" name="owner_name" class="cab-in" maxlength="120" value="<?= $g('owner_name') ?>" placeholder="Cab company or driver" required autofocus><small>The bill is in this name.</small></div>
+      <div class="cab-f"><label for="c-owner">Cab company or owner</label><input id="c-owner" name="owner_name" class="cab-in" maxlength="120" value="<?= $g('owner_name') ?>" placeholder="Mehak Transport" required autofocus><small>This name is shown everywhere, also on the bill.</small></div>
       <div class="cab-f"><label for="c-no">Cab number</label><input id="c-no" name="vehicle_no" class="cab-in" maxlength="40" value="<?= $g('vehicle_no') ?>" placeholder="PB65 AB 1234"></div>
     </div>
     <h2 class="cab-h line">Rate and times</h2>

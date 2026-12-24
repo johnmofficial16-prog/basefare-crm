@@ -48,7 +48,7 @@ tailwind.config={darkMode:"class",theme:{extend:{colors:{primary:"#163274","prim
     <?= $action ?>
   </div>
   <nav class="cab-tabs" aria-label="Office Cab">
-    <?php foreach (['days' => ['/cabs', 'Cab record'], 'cabs' => ['/cabs/list', 'Cabs &amp; drivers'], 'users' => ['/cabs/users', 'Cab users'], 'vendor' => ['/cabs/vendor', 'Vendor'], 'invoices' => ['/cabs/invoices', 'Invoices']] as $__tKey => [$__tHref, $__tLabel]): ?>
+    <?php foreach (['days' => ['/cabs', 'Cab record'], 'cabs' => ['/cabs/list', 'Cabs &amp; drivers'], 'users' => ['/cabs/users', 'Staff'], 'vendor' => ['/cabs/vendor', 'Vendor'], 'invoices' => ['/cabs/invoices', 'Invoices']] as $__tKey => [$__tHref, $__tLabel]): ?>
     <a href="<?= $__tHref ?>"<?= $tab === $__tKey ? ' aria-current="page"' : '' ?>><?= $__tLabel ?></a>
     <?php endforeach; ?>
   </nav>

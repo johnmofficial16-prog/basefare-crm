@@ -193,13 +193,13 @@ $app->group('/cabs', function ($group) {
     // The vendor, and sign-ins for the cab app at /ride
     $group->get('/vendor',                             [CabVendorController::class, 'page']);
     $group->post('/vendor/save',                       [CabVendorController::class, 'save']);
-    $group->post('/vendor/{id:[0-9]+}/{do:link|off|on|bank-yes|bank-no}', [CabVendorController::class, 'act']);
+    $group->post('/vendor/{id:[0-9]+}/{do:send|link|off|on|bank-yes|bank-no}', [CabVendorController::class, 'act']);
     $group->post('/vendor/{id:[0-9]+}/file',           [CabVendorController::class, 'addFile']);
     $group->post('/vendor/charge/{id:[0-9]+}/{do:yes|no}', [CabVendorController::class, 'charge']);
     $group->get('/file/{id:[0-9]+}',                   [CabVendorController::class, 'file']);
     $group->post('/file/{id:[0-9]+}/remove',           [CabVendorController::class, 'removeFile']);
-    $group->post('/users/logins',                      [CabVendorController::class, 'logins']);
-    $group->post('/users/{id:[0-9]+}/{do:link|end|ok|ask}', [CabVendorController::class, 'person']);
+    $group->post('/users/{id:[0-9]+}/{do:send|link|end|ok|ask}', [CabVendorController::class, 'person']);
+    $group->post('/users/logins',                      [CabVendorController::class, 'oldPage']);
 })
 ->add(new AttendanceGateMiddleware())
 ->add(new IpRestrictionMiddleware())

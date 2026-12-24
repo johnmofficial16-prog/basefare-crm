@@ -361,8 +361,8 @@ class CabLogin
     private static function words(string $kind, array $d, string $lang): array
     {
         $i    = ['en' => 0, 'hi' => 1, 'pa' => 2][$lang] ?? 0;
-        $way  = (['pick' => ['Pick-up', 'पिक', 'ਪਿਕ'], 'drop' => ['Drop', 'ड्रॉप', 'ਡਰਾਪ']][$d['leg'] ?? ''] ?? ['', '', ''])[$i];
-        $when = isset($d['at']) ? $way . ', ' . self::when((int) $d['at'], $lang) : '';
+        $way  = (['pick' => ['Pick-up', 'पिक', 'ਪਿਕ'], 'drop' => ['Drop', 'ड्रॉप', 'ਡਰਾਪ'], 'both' => ['Pick-up and drop', 'पिक और ड्रॉप', 'ਪਿਕ ਅਤੇ ਡਰਾਪ']][$d['leg'] ?? ''] ?? ['', '', ''])[$i];
+        $when = !isset($d['at']) ? '' : $way . ', ' . (($d['leg'] ?? '') === 'both' ? date($lang === 'en' ? 'D j M' : 'j/n', (int) $d['at']) : self::when((int) $d['at'], $lang));
         $rs   = fn(string $k): string => CabService::inr($d[$k] ?? 0);
         $name = (string) ($d['name'] ?? '');
         $day  = isset($d['from']) ? ($lang === 'en' ? CabService::nice($d['from'], 'j F') : date('j/n', strtotime($d['from']))) : '';

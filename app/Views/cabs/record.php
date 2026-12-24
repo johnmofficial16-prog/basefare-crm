@@ -58,7 +58,7 @@ $live = array_filter($cabs, fn($c) => $c->active);
       <?php if ($shift(1) <= $latest): ?><a class="cab-btn icon" href="<?= $link($shift(1)) ?>" aria-label="Next month"><span class="material-symbols-outlined">chevron_right</span></a><?php endif; ?>
       <?php if ($month !== date('Y-m')): ?><a class="cab-btn" href="<?= $link(date('Y-m')) ?>">This month</a><?php endif; ?>
     </div>
-    <button type="button" class="cab-btn" data-open="cab-many"><span class="material-symbols-outlined">date_range</span> Set several days</button>
+    <button type="button" class="cab-btn" data-open="cab-many"><span class="material-symbols-outlined">date_range</span> Change several days</button>
   </div>
 
   <?php if ($late): ?>
@@ -82,7 +82,7 @@ $live = array_filter($cabs, fn($c) => $c->active);
     <?php if ($fold): ?>
     <div class="r">
       <p><b><?= count($empty) ?> days are not filled in</b><span><?= $h(CabService::dayList($empty, 8)) ?>. Click a day below, or fill in several at once.</span></p>
-      <span class="act"><button type="button" class="cab-btn" data-open="cab-many" data-set="<?= $empty[0] ?>|<?= end($empty) ?>|full">Fill in several days</button></span>
+      <span class="act"><button type="button" class="cab-btn" data-open="cab-many" data-set="<?= $empty[0] ?>|<?= end($empty) ?>">Fill in several days</button></span>
     </div>
     <?php endif; ?>
     <?php foreach ($sum['need'] as $d): $c = $cards[$d]; if ($fold && $c['status'] === 'missing') continue; ?>
@@ -132,8 +132,8 @@ $live = array_filter($cabs, fn($c) => $c->active);
       <div class="cab-more" data-more="holiday" hidden><input class="cab-in" name="name" maxlength="80" placeholder="Diwali" aria-label="Name of the holiday"><button class="cab-btn" name="do" value="holiday">Save holiday</button></div>
       <button type="button" class="cab-link mt-3" data-show="times">Different times on this day</button>
       <div class="cab-more three" data-more="times" hidden>
-        <label>Pick-up<input type="time" class="cab-in" name="pick_time"></label><label>Drop<input type="time" class="cab-in" name="drop_time"></label>
-        <label>Drop is<select class="cab-in" name="drop_next_day"><option value="1">Next day</option><option value="0">Same day</option></select></label>
+        <label>From home<input type="time" class="cab-in" name="pick_time"></label><label>Back home<input type="time" class="cab-in" name="drop_time"></label>
+        <label>Back home is<select class="cab-in" name="drop_next_day"><option value="1">Next day</option><option value="0">Same day</option></select></label>
         <button class="cab-btn" name="do" value="times">Save times</button>
       </div>
     </div>
@@ -142,18 +142,22 @@ $live = array_filter($cabs, fn($c) => $c->active);
   <?php $any = null; foreach ($cards as $c) if ($c['times']) $any = $c['times']; ?>
   <dialog class="cab-dialog wide" id="cab-many"><form method="post" action="/cabs/days" class="cab-form">
     <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>"><input type="hidden" name="cab" value="<?= (int) $cab->id ?>"><input type="hidden" name="month" value="<?= $month ?>">
-    <div><div class="cab-dh"><h2>Set several days</h2><button type="button" class="cab-btn icon" data-close aria-label="Close"><span class="material-symbols-outlined">close</span></button></div><p class="cab-muted">Billed days, and days the cab has already run, stay as they are.</p></div>
-    <div class="cab-two"><div class="cab-f"><label for="s-from">First day</label><input type="date" id="s-from" name="from" class="cab-in" value="<?= $month === date('Y-m') ? $today : $start ?>" required></div>
+    <div><div class="cab-dh"><h2>Change several days</h2><button type="button" class="cab-btn icon" data-close aria-label="Close"><span class="material-symbols-outlined">close</span></button></div></div>
+    <div class="cab-two"><div class="cab-f"><label for="s-from">First day</label><input type="date" id="s-from" name="from" class="cab-in" data-today="<?= $today ?>" value="<?= $month === date('Y-m') ? $today : $start ?>" required></div>
       <div class="cab-f"><label for="s-to">Last day</label><input type="date" id="s-to" name="to" class="cab-in" value="<?= $month === date('Y-m') ? $today : $end ?>" required></div></div>
-    <div class="cab-f"><label for="s-do">What to do</label><select id="s-do" name="do" class="cab-in">
-      <option value="off">Days off</option><option value="holiday">Holiday</option><option value="times">Different times</option><option value="normal">Back to the usual plan</option>
-      <option value="full">Fill in: full days (past days only)</option><option value="none">Fill in: no cab (past days only)</option></select></div>
-    <div class="cab-f" data-when="holiday" hidden><label for="s-name">Name of the holiday</label><input id="s-name" name="name" class="cab-in" maxlength="80" placeholder="Diwali"></div>
-    <div class="cab-more three" data-when="times" hidden>
-      <label>Pick-up<input type="time" class="cab-in" name="pick_time" value="<?= $any[0] ?? '' ?>"></label><label>Drop<input type="time" class="cab-in" name="drop_time" value="<?= $any[1] ?? '' ?>"></label>
-      <label>Drop is<select class="cab-in" name="drop_next_day"><option value="1"<?= ($any[2] ?? 1) ? ' selected' : '' ?>>Next day</option><option value="0"<?= ($any[2] ?? 1) ? '' : ' selected' ?>>Same day</option></select></label>
-    </div>
-    <div class="act" style="margin-top:4px"><button type="button" class="cab-btn" data-close>Close</button><button class="cab-btn go">Save</button></div>
+    <p class="cab-span" id="s-span" role="status"></p>
+    <div class="cab-f" data-side="past"><span class="lab">Did the cab run on these days?</span>
+      <div class="cab-seg3 pair"><button name="do" value="full">Yes, full days</button><button name="do" value="none">No cab</button></div></div>
+    <div class="cab-f" data-side="next"><span class="lab">Will the cab run on these days?</span>
+      <div class="cab-seg3"><button name="do" value="normal">Yes, it runs</button><button name="do" value="off">Days off</button><button type="button" data-show="s-holiday">Holiday</button></div>
+      <div class="cab-more" data-more="s-holiday" hidden><input class="cab-in" name="name" maxlength="80" placeholder="Diwali" aria-label="Name of the holiday"><button class="cab-btn" name="do" value="holiday">Save holiday</button></div>
+      <button type="button" class="cab-link mt-3" data-show="s-times">At different times</button>
+      <div class="cab-more three" data-more="s-times" hidden>
+        <label>From home<input type="time" class="cab-in" name="pick_time" value="<?= $any[0] ?? '' ?>"></label><label>Back home<input type="time" class="cab-in" name="drop_time" value="<?= $any[1] ?? '' ?>"></label>
+        <label>Back home is<select class="cab-in" name="drop_next_day"><option value="1"<?= ($any[2] ?? 1) ? ' selected' : '' ?>>Next day</option><option value="0"<?= ($any[2] ?? 1) ? '' : ' selected' ?>>Same day</option></select></label>
+        <button class="cab-btn" name="do" value="times">The cab runs at these times</button>
+      </div></div>
+    <p class="cab-muted" style="font-size:14px">Billed days, and days that are already filled in, stay as they are.</p>
   </form></dialog>
   <script type="application/json" id="cab-cards"><?= json_encode($cards, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?></script>
   <?php endif; ?>
