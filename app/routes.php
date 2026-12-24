@@ -613,7 +613,7 @@ $app->group('/emails', function ($group) {
     $group->post('/compose',                     [CustomerEmailController::class, 'store']);
     $group->get('/attachment/{id:[0-9]+}',       [CustomerEmailController::class, 'attachment']);     // access-checked file download
     $group->get('/approvals',                    [CustomerEmailController::class, 'approvals']);      // admin; manager + team leader: own team
-    $group->post('/message/{mid:[0-9]+}/approve',[CustomerEmailController::class, 'approve']);        // same, never their own
+    $group->post('/message/{mid:[0-9]+}/approve',[CustomerEmailController::class, 'approve']);        // same
     $group->post('/message/{mid:[0-9]+}/reject', [CustomerEmailController::class, 'reject']);
     $group->get('/{id:[0-9]+}',                  [CustomerEmailController::class, 'view']);
     $group->post('/{id:[0-9]+}/reply',           [CustomerEmailController::class, 'reply']);

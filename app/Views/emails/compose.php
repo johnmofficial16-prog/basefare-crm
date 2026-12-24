@@ -3,13 +3,13 @@
  * Customer Emails — Compose (AI draft → preview/edit → submit).
  *
  * @var string $role
- * @var bool   $sendsDirect   Manager/admin: submit sends immediately.
+ * @var bool   $sendsDirect   Team leader/manager/admin: submit sends immediately.
  * @var bool   $aiConfigured
  */
 $activePage = 'emails';
 $csrf = $_SESSION['csrf_token'] ?? '';
 $submitLabel = $sendsDirect ? 'Approve &amp; Send' : 'Submit for Approval';
-$approverLabel = ($role ?? '') === 'supervisor' ? 'A manager or admin checks it' : 'Your team leader, a manager or an admin checks it';
+$approverLabel = 'Your team leader, a manager or an admin checks it';
 ?>
 <!DOCTYPE html>
 <html class="light" lang="en">
@@ -337,6 +337,21 @@ document.getElementById('genBtn').addEventListener('click', async function() {
   }
 });
 
+<?php if ($sendsDirect): ?>
+// Goes straight to the customer: nothing left to fill in, and a second click must not send it twice
+let sending = false;
+window.addEventListener('pageshow', () => { sending = false; });
+document.getElementById('composeForm').addEventListener('submit', function(e) {
+  const left = (document.getElementById('f_subject').value + ' ' + document.getElementById('f_body').value).match(/\[\[\s*PLACEHOLDER/gi);
+  if (sending || left) e.preventDefault();
+  if (!sending && left) {
+    const warn = document.getElementById('placeholderWarn');
+    document.getElementById('phCount').textContent = left.length;
+    warn.classList.remove('hidden'); warn.scrollIntoView({ block: 'center' });
+  }
+  if (!left) sending = true;
+});
+<?php endif; ?>
 // Keep the hidden intent in sync if the agent writes manually (no AI).
 document.getElementById('composeForm').addEventListener('submit', function() {
   if (!document.getElementById('f_intent_hidden').value) {

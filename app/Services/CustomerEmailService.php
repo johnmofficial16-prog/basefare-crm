@@ -20,10 +20,10 @@ use PHPMailer\PHPMailer\Exception;
  *  - Build a SAFE grounding context from a transaction (whitelist only — never
  *    card data) for the AI drafter.
  *  - Create threads + outbound messages with the approval state machine:
- *      agents/team leaders → pending_approval
- *      managers/admins     → auto-approved and sent immediately
+ *      agents                         → pending_approval
+ *      team leaders, managers, admins → auto-approved and sent immediately
  *  - Approve / reject pending messages (admin: all; manager and team leader:
- *    their own team's, never their own).
+ *    their own team's, and one of their own that was left waiting).
  *  - Send via SMTP (PHPMailer) wrapped in the branded shell, with a stable
  *    Message-ID + Reply-To + In-Reply-To/References so the IMAP poller can
  *    thread customer replies back to the right conversation.
@@ -44,11 +44,8 @@ class CustomerEmailService
      */
     const APPROVER_ROLES = [User::ROLE_ADMIN, User::ROLE_MANAGER, User::ROLE_SUPERVISOR];
 
-    /**
-     * Roles whose own emails go out at once. A team leader's own email still needs
-     * a manager or admin, the same rule as their own bookings.
-     */
-    const DIRECT_SEND_ROLES = [User::ROLE_ADMIN, User::ROLE_MANAGER];
+    /** Roles whose own emails go out at once. (Team leaders too: John, 24 Dec 2026. Their own bookings still need an admin.) */
+    const DIRECT_SEND_ROLES = [User::ROLE_ADMIN, User::ROLE_MANAGER, User::ROLE_SUPERVISOR];
 
     // =========================================================================
     // GROUNDING (safe whitelist for the AI)
@@ -550,14 +547,17 @@ class CustomerEmailService
     }
 
     /**
-     * Whose emails this person may approve: null = everyone's (admin), otherwise
-     * a list of user ids. Never includes the person themselves.
+     * Whose emails this person may approve: null = everyone's (admin), otherwise a
+     * list of user ids. Someone whose own emails go out at once is on it too, for
+     * one of theirs that was left waiting from before.
      */
     public function approvableAuthorIds(User $approver): ?array
     {
         if ($approver->role === User::ROLE_ADMIN) return null;
         if (!$this->canApprove($approver->role))  return [];
-        return array_map('intval', $approver->getTeamAgentIds(true)); // incl. suspended ex-reports, as before
+        $ids = array_map('intval', $approver->getTeamAgentIds(true)); // incl. suspended ex-reports, as before
+        if ($this->sendsDirectly($approver->role)) $ids[] = (int) $approver->id;
+        return $ids;
     }
 
     /** Emails waiting for this person to approve. */

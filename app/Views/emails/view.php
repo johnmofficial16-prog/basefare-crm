@@ -170,7 +170,7 @@ tailwind.config = { darkMode: "class", theme: { extend: {
       <div class="flex items-center justify-between mt-3">
         <p class="text-[11px] text-slate-400">
           <?= $sendsDirect ? 'Sends immediately on submit.'
-              : (($role ?? '') === 'supervisor' ? 'A manager or admin approves it first.' : 'Your team leader, a manager or an admin approves it first.') ?>
+              : 'Your team leader, a manager or an admin approves it first.' ?>
         </p>
         <button type="submit" class="inline-flex items-center gap-2 px-5 py-2.5 bg-primary text-white text-sm font-bold rounded-xl hover:bg-primary-500">
           <span class="material-symbols-outlined text-base"><?= $sendsDirect ? 'send' : 'schedule_send' ?></span>
@@ -234,6 +234,23 @@ if (rGen) {
     finally { rGen.disabled = false; icon.textContent = 'auto_awesome'; icon.classList.remove('animate-spin'); }
   });
 }
+<?php if ($sendsDirect): ?>
+// Goes straight to the customer: nothing left to fill in, and a second click must not send it twice
+const rForm = document.getElementById('replyForm');
+if (rForm) {
+  let sending = false;
+  window.addEventListener('pageshow', () => { sending = false; });
+  rForm.addEventListener('submit', function(e) {
+    const left = /\[\[\s*PLACEHOLDER/i.test(document.getElementById('r_subject').value + ' ' + document.getElementById('r_body').value);
+    if (sending || left) e.preventDefault();
+    if (!sending && left) {
+      const errEl = document.getElementById('rGenError');
+      errEl.textContent = 'Fill in the [[PLACEHOLDER]] parts first. This goes straight to the customer.'; errEl.classList.remove('hidden');
+    }
+    if (!left) sending = true;
+  });
+}
+<?php endif; ?>
 </script>
 </body>
 </html>

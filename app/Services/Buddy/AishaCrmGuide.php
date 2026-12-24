@@ -259,15 +259,15 @@ final class AishaCrmGuide
             'id'       => 'customer_email_compose',
             'title'    => 'Customer Emails: write and send an email with AI',
             'keywords' => 'customer email emails compose write send draft generate mail booking itinerary attachment attach placeholder',
-            'roles'    => 'agent, team leader (need approval); manager, admin (send directly); customer support cannot',
-            'text'     => 'Go to Customer Emails and click "Compose". Optionally "Link a booking" (your approved bookings) so the AI uses its real PNR, amounts and dates, and click "Insert flight itinerary". Enter the customer email, pick "Email type", describe what to say and click "Generate Draft with AI". Edit the Subject and Body, check the "Formatted preview", replace any [[PLACEHOLDER: …]], and attach files if needed (up to 10, 10 MB each, 20 MB total). Agents and team leaders then click "Submit for Approval".',
+            'roles'    => 'agent (needs approval); team leader, manager, admin (send directly); customer support cannot',
+            'text'     => 'Go to Customer Emails and click "Compose". Optionally "Link a booking" (your approved bookings) so the AI uses its real PNR, amounts and dates, and click "Insert flight itinerary". Enter the customer email, pick "Email type", describe what to say and click "Generate Draft with AI". Edit the Subject and Body, check the "Formatted preview", replace any [[PLACEHOLDER: …]], and attach files if needed (up to 10, 10 MB each, 20 MB total). Agents then click "Submit for Approval". Team leaders, managers and admins click "Approve & Send" and it goes to the customer at once.',
         ],
         [
             'id'       => 'customer_email_approval',
             'title'    => 'Customer Emails: approval, replies and statuses',
             'keywords' => 'customer email emails approval approve reject rejected manager reply replies needs sent status thread',
             'roles'    => 'approve: team leader (own agents), manager (own team), admin',
-            'text'     => 'Emails from agents wait until their team leader, their manager or an admin clicks "Approve & Send" or "Reject" (Customer Emails, then "Approvals"); a rejection reason shows on the thread. A team leader\'s own emails are approved by a manager or an admin, not by themselves. Managers\' and admins\' own emails go out at once. Customer replies go to the Reservation Desk; when the mailbox check is switched on, they are added to the same thread, which then shows "Needs reply". Answer from the thread\'s Reply box ("Draft" asks the AI), then "Submit for approval". Filters: Open, Needs reply, Sent, Closed.',
+            'text'     => 'Emails from agents wait until their team leader, their manager or an admin clicks "Approve & Send" or "Reject" (Customer Emails, then "Approvals"); a rejection reason shows on the thread. Team leaders\', managers\' and admins\' own emails go out at once. Customer replies go to the Reservation Desk; when the mailbox check is switched on, they are added to the same thread, which then shows "Needs reply". Answer from the thread\'s Reply box ("Draft" asks the AI), then "Submit for approval" (team leaders, managers and admins: "Send reply"). Filters: Open, Needs reply, Sent, Closed.',
         ],
         [
             'id'       => 'office_cab',

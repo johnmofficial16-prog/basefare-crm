@@ -20,9 +20,9 @@ use Psr\Http\Message\ServerRequestInterface as Request;
  * Agent-facing /emails routes — behind AuthMiddleware + AttendanceGateMiddleware.
  *
  * Flow: agent composes an intent → AI drafts (draft, AJAX) → agent edits the
- * preview → submits. Agents and team leaders create messages in 'pending_approval';
- * managers/admins auto-send. Approvers (admins; managers and team leaders for their
- * own team) work the /emails/approvals queue.
+ * preview → submits. Agents create messages in 'pending_approval'; team leaders,
+ * managers and admins auto-send. Approvers (admins; managers and team leaders for
+ * their own team) work the /emails/approvals queue.
  */
 class CustomerEmailController
 {
@@ -464,7 +464,7 @@ class CustomerEmailController
             return $response->withHeader('Location', '/emails/approvals')->withStatus(302);
         }
 
-        // Managers and team leaders may only action their own team's drafts, never their own.
+        // Managers and team leaders may only action their own team's drafts, and their own.
         $approver = User::find($userId);
         if (!$approver || !$this->service->mayDecide($approver, $message)) {
             $_SESSION['flash_error'] = 'You can only approve emails written by your own team.';
